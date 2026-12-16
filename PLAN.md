@@ -97,13 +97,15 @@ Decisions
 It holds three lists. The rulings are the maintainer's and are settled; none is reopened in this document.
 The decisions of the redraw were proposed without him and recorded for his review, and he signed all
 seven on 2026-11-15. The last list says where the code still does something else, and which seed
-changes it. Every other section cites a ruling as Ruling A to J and a decision as Decision 1 to 7. A
+changes it. Every other section cites a ruling as Ruling A to L and a decision as Decision 1 to 7. A
 sentence elsewhere that a ruling or a decision overturns, where the tree still does what it says, is
 kept as the record of what the tree does and marked *Overturned by …*, with the seed that changes it.
 
 ### Settled rulings
 
-*Follows from:* C1–C6, and two rulings of the same day made outside the story (G and J).
+*Follows from:* C1–C6, and two rulings of the same day made outside the story (G and J). Rulings K and
+L were made on 2026-12-16, on two questions an assessment of the tree at `184115f` put to the
+maintainer.
 
 | Ruling | What is ruled | Date | Reason | Turned down |
 |---|---|---|---|---|
@@ -117,6 +119,8 @@ kept as the record of what the tree does and marked *Overturned by …*, with th
 | H | Many writers on one overlay are not designed for here, and are scoped when reached. | 2026-11-11 | One database has one writer (Ruling D). In the maintainer's words, "full multi-node writers is a challenge for another day." | The same spec mounted on many nodes now, each with a database of its own, negotiating at the durable tier with directory locks (`issues/multi-node-mounts.md`). |
 | I | A top durable tier shared read-only between mounts, each with tiers of its own below, is wanted sooner than many writers. | 2026-11-11 | A multi-node job or a sweep reads one dataset, and without sharing every mount stages its own copy of each bundle and pulls it again. A staged bundle is a function of its source object, so sharing it for reading needs no writer to coordinate. | One staged copy of the dataset per mount (`issues/shared-staged-tier.md`). |
 | J | The names: Terrace, `terrace`, `TERRACE_`, `.terrace/`. Configuration and per-user paths follow the XDG convention. | 2026-11-11 | A name was chosen before any release and before any overlay was deployed, so the rename is a hard break with no migration code; XDG is the convention users and sites already configure. | The placeholder name, and paths of the project's own invention (`spec/rename-to-terrace/GOAL.md`, Clarifications). |
+| K | A tier's limits bind a file while it is written, not only when it is admitted. A file that outgrows its tier while it is open moves one tier up with its open handles. Until that is built, the write that would take it past the limit fails with `ENOSPC`. | 2026-12-16 | A file created through the mount enters the fastest tier at size zero and nothing checks it again: 100,000 bytes were written on a tier limited to 1,000 (measured at `184115f`). Reclaim may not move a copy with an open handle, so Ruling B has no answer for a file being written, and on a RAM tier the only stop is the device. A simulation's output file is the ordinary case. | Limits that are checked at admission only, and documented as such. |
+| L | What the catalog records of a POSIX or object-store source is trusted for one mount. On each mount the first open of a file checks the source's size and modification time against the record before a clean stage copy is served, and the first listing of a directory reads it from the source again. A bundle source is checked by the bundle, through its source object's signature. | 2026-12-16 | Project space is shared with collaborators who do not mount the overlay, and a bucket is filled by a pipeline between one job and the next. The catalog keeps its listings and sizes across mounts and a stage copy on shared scratch outlives the job, so an outside change stays unseen or stale for good, and a later write-back overwrites it. The cost is one stat per file and one listing per directory, per mount. | The source as a location only its overlay changes, with every outside change left to the audit; and a refresh the user must remember to run. |
 
 ### Decided in this cycle, for the maintainer's review
 
@@ -287,6 +291,8 @@ and one mount at a time writes an overlay.
 | Ruling G | Row ids are reused: `entry`, `writeback` and `intent` take `INTEGER PRIMARY KEY` with no `AUTOINCREMENT` (`state/schema.sql:59`, `:106`, `:124`). | `issues/namespace-sync-redesign.md` | § 5, § 10 |
 | Ruling I | A tier's marker names one overlay, so a second overlay reads it as foreign; the member index is in each overlay's database (`archive_index`); `tests/state/test_registry.py:136` and `tests/state/test_lifecycle.py:133` assert the `FOREIGN` reading. | `issues/shared-staged-tier.md`, after `issues/read-only-mount.md` | — |
 | Ruling J | The names agree. An empty or relative `XDG_CONFIG_HOME` or `XDG_STATE_HOME` is used as written (`core/platform.py:35-36`). | `issues/xdg-empty-and-relative-values.md` | — |
+| Ruling K | A file created through the mount is placed by `eligible_tier(0)` (`engine/overlay.py:401`), and no write checks its tier's `bypass_size` or size limit afterwards; `evict_copy` refuses a copy with an open handle (`engine/overlay.py:1557`). Read on 2026-12-16. | `issues/growth-past-tier-limit.md` | — |
+| Ruling L | A directory once `listed` is never read from the source again (`engine/overlay.py:357`), and a clean stage copy is served with no check of the source, on this mount or a later one. Read on 2026-12-16. | `issues/source-revalidation.md` | — |
 | Decision 1 | The staged `.tar` is pulled to a `staging` path of its own (`tier/archive.py:236-241`), outside every tier and every quota; no spec reaches the adapter (`tier/spec.py:25`, `:28`). The loop helper writes that `staging` line (`tools/bundle_loop.py:201-204`, with its comment citing the example the redraw removed) and the spec it prints carries it; `tests/loop/test_helper.py:76` reads it back and `:92` asserts the staged path lies in no tier root; stage 8 asserts the bundle at that path (`tests/loop/stages.py:402`); the stages' pinned refusal names the `staging` key (`tests/loop/stages.py:82`); and the adapter's own tests build the staged form on a working path of its own (`tests/tier/test_archive.py:365`, `:371`, `:384`). | `issues/archive-spec-plumbing.md`; the pressure rule that reclaims a staged bundle, `issues/eviction-one-hop.md` | — |
 | Decisions 2 and 3 | Each queued operation is replayed into the adapter, which re-packs the whole working archive on every call (`_repack`, `tier/archive.py:529`); a rename is an operation like any other. | `issues/namespace-sync-redesign.md` (the model); `issues/archive-finalization-integration.md` (the rebuild and its triggers) | § 5 |
 | Decision 4 | Nothing on the durable tier records a bundle's index, a removal or a rename; the member index is in each overlay's database. | `issues/durable-tier-record.md` | — |
@@ -364,7 +370,9 @@ lets a job release its node without waiting on the source.
   writing on many nodes at once is not designed for here; it is scoped when reached
   (`issues/multi-node-mounts.md`). Named tiers are **managed locations** owned by their overlay and
   marked as such on disk, and concurrent external modification is an audit-repairable violation,
-  not a supported mode of use.
+  not a supported mode of use. *Overturned in part by Ruling L, for a source: a change made to it
+  between mounts is found at the next mount (`issues/source-revalidation.md`). A stage tier stays its
+  overlay's alone, and a change made during a mount is still a violation.*
 * Sharing beyond reading. What comes sooner is the reading half (Ruling I): a top durable tier that
   mounts share read-only, which no mount writes to, evicts from or counts its limits against. A
   shared tier that mounts write to is part of many writers.
@@ -769,7 +777,9 @@ dropped when the tier above already holds it, so the catalog's fastest copy is t
 up. A push into a tier that is itself full moves the pressure up, which the model accepts. At the
 durable tier the tier above is the source: a clean staged bundle is dropped, and one with changes is
 rebuilt first (Decision 1). A copy that is the most-upstream holder of new data is never dropped.
-Files exceeding a tier's `bypass_size` are never staged into it. Whether a spec must state the
+Files exceeding a tier's `bypass_size` are never staged into it. *Ruling K extends this to a file
+that grows past it while open, which the tree does not check (`issues/growth-past-tier-limit.md`).*
+Whether a spec must state the
 limits or gets defaults, and what a clean copy does at a full neighbour, are
 `issues/eviction-one-hop.md`'s to decide.
 

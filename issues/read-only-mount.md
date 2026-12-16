@@ -85,6 +85,18 @@ Draft R-IDs, to be firmed up at promotion.
   What sets the project apart is write-back with delayed re-aggregation into compressed bundles at
   the source. This mode therefore follows a first pass through that loop
   ([`spec/local-bundle-loop/GOAL.md`](../spec/local-bundle-loop/GOAL.md)); it does not lead.
+- 2026-12-16, the maintainer: with that first pass landed, this seed goes ahead of the rest of the
+  loop, in the roadmap's section *A first mount on a cluster*, so that a dataset is read through a
+  mount in a batch job before the write-back half is built.
+- 2026-12-16 (whole-tree assessment at `184115f`): R4 covers a mount after a kill. The ordinary case
+  on a cluster needs one more, measured that day: after a clean unmount the node-scope tiers keep
+  their clean copies' rows, and a mount on a node where those tiers are empty is refused for a
+  missing marker (`issues/shutdown-rescue-gaps.md`, note of 2026-12-16). That note proposes the rule:
+  a node-scope tier whose marker is missing and which holds no dirty copy is a fresh tier, its rows
+  dropped and its counters zeroed. On a read-only mount no copy is dirty, so the rule is complete
+  here. A draft criterion: WHEN an overlay last mounted on one node is mounted read-only on a node
+  whose node-scope tiers are empty, the mount SHALL succeed, with those tiers' rows dropped and their
+  counters zeroed.
 - Open question — **per mount or per overlay.** A spec key makes the overlay read-only for good and
   lets the engine skip constructing the write path. A mount option lets one overlay be staged
   read-write and served read-only.

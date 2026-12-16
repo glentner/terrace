@@ -26,13 +26,22 @@ every engine cycle worked on one mechanism, deferred namespace replay against a 
 entry outside it moved. Meanwhile the loop that sets the project apart — a dataset held as compressed
 bundles at the source, read and written through the overlay, and re-aggregated into those bundles on a
 delay — cannot be configured from a spec file, and nothing in the engine calls the re-aggregation. The
-first section below turns the loop green, stage by stage, on a developer machine against a local
+loop's section below turns the loop green, stage by stage, on a developer machine against a local
 object store. `PLAN.md` was redrawn around that story first (it landed as `plan-the-bundle-loop`), and
 the helper that stands the loop up and the scenario that records how far the tree gets through it
 landed as `local-bundle-loop`. The lifecycle around the loop and the mount a researcher
 uses follow. Sharing the staged bundles between read-only mounts may come early; many writers on one
 overlay are for a later day. The maintainer agreed this order on 2026-11-11 and ruled the decisions that
 gated it; what is still open is in the next section.
+
+**The order was amended on 2026-12-16**, after an assessment of the whole tree at `184115f` and the
+maintainer's ruling of the same date. Since the re-triage nothing has run on a real mount, and four
+big cycles in high-blast-radius code stand between the tree and a bundle that is rebuilt on a delay.
+The maintainer's statement of 2026-11-27 puts real-cluster testing next. So a short section now
+leads: the small cycles a first mount on a cluster trips over, ending in a dataset read through a
+mount in a batch job. The cycle in flight lands first, and the rest of the bundle loop follows that
+section in the order it had. The same ruling settled two design questions the assessment raised,
+recorded as Rulings K and L in `PLAN.md` § *Settled rulings*.
 
 Unremediated security findings are indexed separately in `.security/ROADMAP.md`, which is gitignored.
 See [`AGENTS.md`](AGENTS.md) for why.
@@ -51,8 +60,8 @@ that are never reused; and the namespace rebuild, with the two parked cycles fol
 ([`issues/namespace-sync-redesign.md`](issues/namespace-sync-redesign.md)).
 
 - **Feasibility on a real cluster.** Whether compute nodes give ordinary users `/dev/fuse` and an unmount
-  helper, and how a Python 3.15 runtime arrives. It does not gate the first section. It is minutes of
-  checking, and it decides what the third section is
+  helper, and how a Python 3.15 runtime arrives. It does not gate the loop's section. It is minutes of
+  checking, and it decides what the mount section is
   ([`issues/hpc-deployment.md`](issues/hpc-deployment.md), questions 1 and 2). Those checks come next.
   - 2026-11-27: a probe found `/dev/fuse` open to users and a setuid `fusermount` (libfuse 2) on compute
     nodes, which is the path mfusepy takes on Linux. A real mount there waits on question 2.
@@ -65,10 +74,79 @@ that are never reused; and the namespace rebuild, with the two parked cycles fol
     The journal mode is chosen (Decision 6, a rollback journal with `synchronous = FULL`), and by the
     maintainer's ruling of 2026-11-15 the change to it does not wait for the check.
 - **What follows the loop.** The lifecycle around it or the mount a researcher uses. Decided when the
-  first section closes.
+  loop's section closes.
+  - 2026-12-16: ruled in part. Four entries of the mount section, and one the cycle in flight files,
+    go ahead of the rest of the loop (§ *A first mount on a cluster*). What follows the loop once it
+    closes is still decided then.
 - **Retiring two held seeds.** `replay-cost-at-scale` and `replay-defensive-branch-coverage` describe a
   function the rebuild deletes. Retiring them waits for the rebuild to land and for the maintainer's
   confirmation.
+
+## Queued: a first mount on a cluster
+
+What a first mount in a batch job trips over, taken ahead of the rest of the loop by the maintainer's
+ruling of 2026-12-16. Each cycle is small. The section closes when a dataset held as bundles in an
+object store is read through a read-only mount in a batch job: on one node, then on another, then
+after a kill. That needs no write-back, and it tests FUSE, the runtime, the tier markers and the
+scheduler's kill before the write-back half of the loop is built on them. Every command on a cluster
+is the maintainer's to run or to approve.
+
+The cycle in flight, `archive-spec-plumbing`, lands before any of these; its entry leads the next
+section. It files the seed `source-directory-mode`, whose entry joins this section when that cycle
+lands: until it is fixed, a nested file of an object-store source cannot be opened by a user who is
+not root (measured on 2026-12-16).
+
+### A refused mount leaves the overlay marked `mounted`
+
+**Seed:** [`issues/refused-start-leaves-mounted.md`](issues/refused-start-leaves-mounted.md) · `fix` · appetite small
+
+The engine sets `shutdown_state = mounted` before it attaches a tier, and a refusal after that line
+leaves it set. The next attempt raises `CrashDetected` whatever refused the first, and with no audit
+the overlay cannot be mounted again. A second job on another node reaches it after a clean unmount.
+Reproduced on 2026-12-16. Small, and ahead of any mount on a cluster.
+
+### The default mount fails on a first-ever mount
+
+**Seed:** [`issues/daemonized-mount-first-run.md`](issues/daemonized-mount-first-run.md) · `fix` · appetite small
+
+`_daemonize_and_serve` redirects its streams before `start()` runs, and the redirection opens
+`mount.log` inside the state directory — which nothing has created yet, because the exclusive lock
+and the engine create it. Measured: against a fresh `state =` path the documented happy-path command
+exits 1 with `FileNotFoundError`; `mkdir -p` the directory first and the identical command mounts.
+`-f` is unaffected, and every unit and integration test uses foreground mode or calls
+`start()`/`shutdown()` directly, so nothing in the suite covers the daemonized branch at all. Small
+fix, and the first thing a new user hits.
+
+2026-12-16 (assessment at `184115f`): the seed's notes add that the launching process exits 0 before
+the FUSE session is bound, so the next line of a job script races the mount and a failed bind reports
+success. Read from the code; the same function and the same missing test.
+
+### A shutdown signal on a busy mount point never drains or rescues
+
+**Seed:** [`issues/busy-mount-point-shutdown.md`](issues/busy-mount-point-shutdown.md) · `fix` · appetite small
+
+The shutdown path unmounts first and moves data second. When a process still holds a file below the
+mount point the unmount is refused, the daemon waits for ever on a FUSE loop nothing will end, and no
+drain or rescue runs; later signals do nothing and only a kill ends it. That is a batch job's time
+limit, the case the detach lifecycle exists for. Reproduced on 2026-12-16 with the injected breaker;
+the refusal on a real mount is owed by the integration lane. In the same functions as
+`shutdown-rescue-gaps`, and shaping decides whether they are one cycle.
+
+### A read-only mount
+
+**Seed:** [`issues/read-only-mount.md`](issues/read-only-mount.md) · `feature` · appetite small
+
+A mount that refuses every mutation has a contract small enough to ship: no copy is ever dirty, every
+shutdown settles `clean`, and recovery after a kill resolves promotion intents and verifies or drops
+stage copies, with nothing to report lost. That recovery is the read-only slice of the audit, and it
+is on the deployment path regardless: a batch job that reaches its time limit is killed, and today
+the next mount of the same overlay raises `CrashDetected`. The seed also states the question the
+one-mount-per-overlay rule leaves open for this workload, where a multi-node job mounts on every node
+and a sweep runs many jobs over one dataset; `shared-staged-tier` takes that up.
+
+2026-12-16: leads by the maintainer's ruling of that date, a first pass through the loop having landed
+(`local-bundle-loop`). The seed's notes add the case the assessment measured: a mount on a second node
+after a clean unmount is refused, and for a read-only mount the rule that admits it is complete.
 
 ## Queued: the bundle loop, driven locally
 
@@ -158,6 +236,17 @@ tier stays at its limit. And a dirty copy held open on a pressured tier is commi
 pass, a few seconds apart, whatever its boundary's delay. Both reproduced on 2026-12-16. Placed
 beside the pressure rule, which changes where a copy goes and not which copies a pass picks, so both
 outlive it.
+
+### A file that outgrows its tier while it is written
+
+**Seed:** [`issues/growth-past-tier-limit.md`](issues/growth-past-tier-limit.md) · `feature` · appetite big
+
+A tier's limits are checked when a copy is admitted and never again. A file created through the mount
+lands on the fastest tier at size zero and grows there: 100,000 bytes on a tier limited to 1,000,
+measured on 2026-12-16, and reclaim may not move a copy with an open handle. The maintainer ruled on
+2026-12-16 (Ruling K) that a file which outgrows its tier while open moves one tier up with its
+handles, and that until then the write past the limit fails with `ENOSPC`. The seed's first open
+question is whether that floor ships alone, since it refuses files the tree accepts today.
 
 ### Rebuild how the namespace reaches the source
 
@@ -342,17 +431,6 @@ writing lasts. Reproduced on 2026-12-16: a row committed 1.5 s after the last wr
 delay. Lands with or after a default `max_interval`, since today's early copy is the only bound a
 held handle has.
 
-### A shutdown signal on a busy mount point never drains or rescues
-
-**Seed:** [`issues/busy-mount-point-shutdown.md`](issues/busy-mount-point-shutdown.md) · `fix` · appetite small
-
-The shutdown path unmounts first and moves data second. When a process still holds a file below the
-mount point the unmount is refused, the daemon waits for ever on a FUSE loop nothing will end, and no
-drain or rescue runs; later signals do nothing and only a kill ends it. That is a batch job's time
-limit, the case the detach lifecycle exists for. Reproduced on 2026-12-16 with the injected breaker;
-the refusal on a real mount is owed by the integration lane. In the same functions as the next
-entry, and shaping decides whether they are one cycle.
-
 ### A second SIGINT settles `detached` without rescuing
 
 **Seed:** [`issues/shutdown-rescue-gaps.md`](issues/shutdown-rescue-gaps.md) · `fix` · appetite big
@@ -469,6 +547,8 @@ The surface between the engine and a person on a cluster: a mount that starts, f
 a read-only mode for datasets that are never written, and a module. Its behaviour shows only on a real
 mount, which is why the lane leads it.
 
+The mount that starts and the read-only mode moved to § *A first mount on a cluster* on 2026-12-16.
+
 ### Run the integration suite somewhere
 
 **Seed:** [`issues/ci-integration-lane.md`](issues/ci-integration-lane.md) · `ci` · appetite big
@@ -483,31 +563,6 @@ at all, and a read-only mount is defined by what the kernel is told. The orphan 
 real-mount check not run) owe mount-level cases this lane makes run. The bundle loop's scenario runs its MinIO and mounted halves
 here. Needs a Linux runner with `/dev/fuse` and a MinIO service container, and a decision about
 whether the lane blocks a landing or reports.
-
-### The default mount fails on a first-ever mount
-
-**Seed:** [`issues/daemonized-mount-first-run.md`](issues/daemonized-mount-first-run.md) · `fix` · appetite small
-
-`_daemonize_and_serve` redirects its streams before `start()` runs, and the redirection opens
-`mount.log` inside the state directory — which nothing has created yet, because the exclusive lock
-and the engine create it. Measured: against a fresh `state =` path the documented happy-path command
-exits 1 with `FileNotFoundError`; `mkdir -p` the directory first and the identical command mounts.
-`-f` is unaffected, and every unit and integration test uses foreground mode or calls
-`start()`/`shutdown()` directly, so nothing in the suite covers the daemonized branch at all. Small
-fix, and the first thing a new user hits.
-
-2026-12-16 (assessment at `184115f`): the seed's notes add that the launching process exits 0 before
-the FUSE session is bound, so the next line of a job script races the mount and a failed bind reports
-success. Read from the code; the same function and the same missing test.
-
-### A refused mount leaves the overlay marked `mounted`
-
-**Seed:** [`issues/refused-start-leaves-mounted.md`](issues/refused-start-leaves-mounted.md) · `fix` · appetite small
-
-The engine sets `shutdown_state = mounted` before it attaches a tier, and a refusal after that line
-leaves it set. The next attempt raises `CrashDetected` whatever refused the first, and with no audit
-the overlay cannot be mounted again. A second job on another node reaches it after a clean unmount.
-Reproduced on 2026-12-16. Small, and ahead of any mount on a cluster.
 
 ### Symlinks can be read through the mount and never made
 
@@ -559,18 +614,6 @@ six green. The only literal check is in the integration suite, which runs nowher
 pass the unit lane and break every script that reads the attribute. Tightening an existing assertion
 closes it without moving the unit count.
 
-### A read-only mount
-
-**Seed:** [`issues/read-only-mount.md`](issues/read-only-mount.md) · `feature` · appetite small
-
-A mount that refuses every mutation has a contract small enough to ship: no copy is ever dirty, every
-shutdown settles `clean`, and recovery after a kill resolves promotion intents and verifies or drops
-stage copies, with nothing to report lost. That recovery is the read-only slice of the audit, and it
-is on the deployment path regardless: a batch job that reaches its time limit is killed, and today
-the next mount of the same overlay raises `CrashDetected`. The seed also states the question the
-one-mount-per-overlay rule leaves open for this workload, where a multi-node job mounts on every node
-and a sweep runs many jobs over one dataset; the next entry takes that up.
-
 ### Share the staged bundles between read-only mounts
 
 **Seed:** [`issues/shared-staged-tier.md`](issues/shared-staged-tier.md) · `feature` · appetite big
@@ -586,6 +629,17 @@ owner. Requires a read-only mount, which is why it follows one.
 2026-11-16 (`spec/plan-the-bundle-loop/`): `PLAN.md` § *The tier model* (g) states what sharing needs,
 from the plan cycle's two-process prototype. Moved here: what it costs a mount to learn a bundle's
 signature, which that prototype left open, and what it did not test, more than two mounts among it.
+
+### A source that changed between mounts is found at the next mount
+
+**Seed:** [`issues/source-revalidation.md`](issues/source-revalidation.md) · `feature` · appetite big
+
+The catalog keeps what it learned of the source across mounts and never checks it: a file added to a
+listed directory is not seen, a file replaced under a clean stage copy is read as it was, and a
+write-back overwrites an outside change. Read from the code on 2026-12-16. The maintainer ruled on
+that date (Ruling L) that the record is trusted for one mount: the first open of a file and the first
+listing of a directory, each mount, check the source. Its order against the namespace rebuild is an
+open question in the seed.
 
 ### Opening a resident file costs three database writes
 
