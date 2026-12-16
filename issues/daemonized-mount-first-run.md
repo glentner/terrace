@@ -104,5 +104,16 @@ Draft R-IDs, to be firmed up at promotion.
   attempt against an already-mounted overlay appends its `DatabaseLocked` traceback into the *running*
   mount's log file, interleaved with the live daemon's output. Deferring the redirect until after the
   lock is held fixes that and costs the ordering above.
+- 2026-12-16 (whole-tree assessment at `184115f`): **the launching process reports success before the
+  mount exists.** `_daemonize_and_serve` writes the readiness byte once `start()` returns
+  (`src/terrace/fuse/mount.py:390`) and only then calls `_serve_after_start` (`:392`), which starts the
+  thread that binds the FUSE session (`:337-338`, `:310`). So `terrace mount` exits 0 while the mount
+  point is still the empty directory beneath it. The next line of a job script races the bind: a read
+  finds nothing, and a write lands in that directory, outside every tier, with no error. A bind that
+  then fails (no unmount helper, a mount point already in use) is reported only in `mount.log`: the
+  launcher has exited 0 and the daemon tears down to `detached`. Read from the code, not measured;
+  the daemonized branch runs in no test. A draft criterion for shaping: the launching process SHALL
+  exit 0 only once the kernel has mounted the session, and non-zero with the cause when the bind
+  fails. libfuse calls the operations' `init` at that point, and the adapter defines none.
 - Found by: the invariant audit run during the software-factory port (2026-08-22), FUSE/CLI/layering
   brief, divergence 8.

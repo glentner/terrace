@@ -148,6 +148,17 @@ on it.
 `AGENTS.md` § 7 carries a note naming this seed. Moved here by Decision 1 and its sign-off ruling: the
 pressure rule that reclaims a staged bundle from the durable tier, where the limits now count it.
 
+### Reclaim stops behind copies it cannot drop, and commits them again on every pass
+
+**Seed:** [`issues/eviction-pinned-copies.md`](issues/eviction-pinned-copies.md) · `fix` · appetite small
+
+The eviction manager picks candidates without asking whether an open handle pins them. Once 128 held
+copies lead a tier's LRU order a pass drops nothing, though droppable copies lie behind them, and the
+tier stays at its limit. And a dirty copy held open on a pressured tier is committed whole on every
+pass, a few seconds apart, whatever its boundary's delay. Both reproduced on 2026-12-16. Placed
+beside the pressure rule, which changes where a copy goes and not which copies a pass picks, so both
+outlive it.
+
 ### Rebuild how the namespace reaches the source
 
 **Seed:** [`issues/namespace-sync-redesign.md`](issues/namespace-sync-redesign.md) · `refactor` · appetite big
@@ -219,6 +230,15 @@ engine. This closes the archive work immediately after the code that makes the t
 modes over POSIX, tar.gz over S3 against moto, index persistence across remounts, and reconstruction
 correctness after a batched finalization. Re-scope at shaping: the scenario already holds the
 end-to-end case, so what is left is breadth.
+
+### The S3 tier holds a whole object in memory to read it
+
+**Seed:** [`issues/s3-tier-whole-object-reads.md`](issues/s3-tier-whole-object-reads.md) · `fix` · appetite small
+
+`S3Tier.open_read` buffers the object whole, and every promotion off an object-store source reads
+through it: 64 MiB on the heap for a 64 MiB object before one byte moves (2026-12-16). A file larger
+than the node's free memory kills the daemon and the mount with it. Placed before the sharded
+sources, whose streaming read for an inner location is the same work over the same library.
 
 ### Sharded archive sources
 
@@ -311,6 +331,28 @@ they are the same failure seen from the operator's side: `max_interval` defaults
 closer together than `delay` defer the commit forever, and the eviction watermarks `PLAN.md`
 documents as defaults are hardcoded with no configuration key at all.
 
+### The quiescence clock starts at a handle's first write, not its last
+
+**Seed:** [`issues/quiescence-clock-first-write.md`](issues/quiescence-clock-first-write.md) · `fix` · appetite small
+
+A write through a handle that is already marked runs no SQL, so the queue row's `last_write` is the
+first write after the last mark. A file written steadily through one handle is due `delay` seconds
+after that first write and is copied whole across its boundary every `delay` seconds while the
+writing lasts. Reproduced on 2026-12-16: a row committed 1.5 s after the last write under a 60 s
+delay. Lands with or after a default `max_interval`, since today's early copy is the only bound a
+held handle has.
+
+### A shutdown signal on a busy mount point never drains or rescues
+
+**Seed:** [`issues/busy-mount-point-shutdown.md`](issues/busy-mount-point-shutdown.md) · `fix` · appetite small
+
+The shutdown path unmounts first and moves data second. When a process still holds a file below the
+mount point the unmount is refused, the daemon waits for ever on a FUSE loop nothing will end, and no
+drain or rescue runs; later signals do nothing and only a kill ends it. That is a batch job's time
+limit, the case the detach lifecycle exists for. Reproduced on 2026-12-16 with the injected breaker;
+the refusal on a real mount is owed by the integration lane. In the same functions as the next
+entry, and shaping decides whether they are one cycle.
+
 ### A second SIGINT settles `detached` without rescuing
 
 **Seed:** [`issues/shutdown-rescue-gaps.md`](issues/shutdown-rescue-gaps.md) · `fix` · appetite big
@@ -330,6 +372,10 @@ a design change and belongs in `PLAN.md` first.
 `AGENTS.md` § 8 carries a note and a row naming this seed. Moved here by Decision 7: the tier a soft
 unmount commits to is the durable tier, the first tier whose `scope` is `shared`, counting up from the
 fastest.
+
+2026-12-16 (assessment at `184115f`): three more gaps are in the seed's notes, each reproduced. A SIGTERM
+during a drain is ignored. One file that cannot commit aborts the drain or the rescue and leaves the
+overlay `mounted`. And a clean unmount strands the next node exactly as a detach does.
 
 ### Small gaps behind inaccurate invariants
 
@@ -450,6 +496,19 @@ exits 1 with `FileNotFoundError`; `mkdir -p` the directory first and the identic
 `start()`/`shutdown()` directly, so nothing in the suite covers the daemonized branch at all. Small
 fix, and the first thing a new user hits.
 
+2026-12-16 (assessment at `184115f`): the seed's notes add that the launching process exits 0 before
+the FUSE session is bound, so the next line of a job script races the mount and a failed bind reports
+success. Read from the code; the same function and the same missing test.
+
+### A refused mount leaves the overlay marked `mounted`
+
+**Seed:** [`issues/refused-start-leaves-mounted.md`](issues/refused-start-leaves-mounted.md) · `fix` · appetite small
+
+The engine sets `shutdown_state = mounted` before it attaches a tier, and a refusal after that line
+leaves it set. The next attempt raises `CrashDetected` whatever refused the first, and with no audit
+the overlay cannot be mounted again. A second job on another node reaches it after a clean unmount.
+Reproduced on 2026-12-16. Small, and ahead of any mount on a cluster.
+
 ### Symlinks can be read through the mount and never made
 
 **Seed:** [`issues/symlink-create.md`](issues/symlink-create.md) · `feature` · appetite small
@@ -468,6 +527,15 @@ that has been unlinked raises `LookupError` out of `mark_dirty`. The second is t
 `tempfile` pattern — create, open, unlink, write — which POSIX requires to succeed, and the adapter
 maps neither, so it reaches libfuse as an unhandled exception. The existing test covers only the read
 case.
+
+### Through the mount, an object-store file is root's and no file occupies a block
+
+**Seed:** [`issues/stat-owner-and-blocks.md`](issues/stat-owner-and-blocks.md) · `fix` · appetite small
+
+An entry adopted from a source that reports no owner is recorded as root's, an S3 directory dates
+from 1970, and `getattr` reports no blocks, so `du` says zero for every tree on the mount. Measured
+on 2026-12-16 over the S3 adapter. Nothing is at risk but what the first tools a researcher runs
+will show. The directory mode on the same line belongs to a seed the archive cycle files.
 
 ### An empty or relative `XDG_*_HOME` is used as written
 

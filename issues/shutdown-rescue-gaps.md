@@ -225,5 +225,35 @@ the KB's EARS notes).
   record (Decision 4, `issues/durable-tier-record.md`). Two questions stay here, as the root `PLAN.md`
   says: how a rescue that its budget cuts short is recorded, and how the daemon tells `--detach` from a
   scheduler's SIGTERM.
+- 2026-12-16 (whole-tree assessment at `184115f`): three additions, each reproduced on tmpdir tiers with
+  Python 3.15.2 on macOS, the first two through `Mount` with its injected runner and breaker and the
+  third through the engine API.
+  - **A SIGTERM during a drain is ignored.** `_on_sigterm` sets a mode only when none is set
+    (`src/terrace/fuse/mount.py:280`). After a SIGINT the mode stays `DRAIN` and the count stays 1, so
+    the drain runs on with no bound. A `terrace umount` followed by a scheduler's time-limit signal
+    ends in the kill, and the overlay is left `mounted`. Measured: after `_on_sigint()` then
+    `_on_sigterm()`, `mode=Shutdown.DRAIN` and the count is 1.
+  - **One file that cannot commit aborts the drain or the rescue.** `shutdown` runs either inside a
+    `try` whose `finally` releases the lock and drops the pidfile (`mount.py:251-264`). An exception
+    from one file's commit skips `engine.stop`: nothing is settled, the files behind it are never
+    tried, and the next mount raises `CrashDetected`. A source at its own quota is enough. Measured:
+    three dirty files, the first one's put raising `ENOSPC`.
+    ```
+    shutdown raised OSError: [Errno 28] No space left on device
+    on the source: []; shutdown_state=mounted; pidfile=False
+    ```
+  - **A clean unmount strands the next node as a detach does.** The note of 2026-11-11 above is not
+    limited to a soft unmount. After a complete drain that settles `clean`, the node-scope tiers still
+    hold clean copies and their residency rows, and a mount where those tiers are empty is refused.
+    Ruling E speaks of a soft unmount; a drain needs the same ending, or the mount needs the rule that
+    note proposes, widened: a node-scope tier whose marker is missing and which holds no dirty copy is
+    a fresh tier, its rows dropped and its counters zeroed. The refusal also leaves the flag `mounted`
+    (`issues/refused-start-leaves-mounted.md`). Measured on a four-tier stack:
+    ```
+    drain complete=True; settled clean
+    second mount: EngineError: Tier 'tmp' marker is missing — audit required
+    ```
+  A fourth defect in the same functions has a seed of its own: a mount point in use stops the
+  shutdown before it starts (`issues/busy-mount-point-shutdown.md`).
 - Found by: the invariant audit run during the software-factory port (2026-08-22) — FUSE/CLI
   layering brief, divergences 1 and 2, and the engine-policy brief, divergences 1, 2 and 3.
