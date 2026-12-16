@@ -163,8 +163,17 @@ class S3InnerLocation:
 
 
 def bundle_path(root: str | Path, source: str) -> Path:
-    """Where a staged bundle of the source tier `source` lives under the durable tier's `root`; no disk access."""
-    return Path(root) / MARKER_DIR / BUNDLE_DIR / f'{source}.tar'
+    """
+    Where a staged bundle of the source tier `source` lives under the durable tier's `root`; no disk access.
+
+    The tier name becomes a file name, so a name that would put the bundle anywhere but directly in the bundle
+    directory, or give it a dot name `PosixTier.usage` does not count, is refused with `ValueError`.
+    """
+    bundles = Path(root) / MARKER_DIR / BUNDLE_DIR
+    path = bundles / f'{source}.tar'
+    if path.parent != bundles or path.name.startswith('.') or '\0' in source:
+        raise ValueError(f'Tier name {source!r} cannot name a bundle file in {bundles}')
+    return path
 
 
 def inner_location(location: LocationSpec) -> InnerLocation:
@@ -450,6 +459,32 @@ class ArchiveTier:
             handle.seek(member.offset)
             return handle.read(member.size)
 
+    def _member_bytes(self, member: ArchiveMember, pure: PurePosixPath) -> bytes:
+        """
+        A file member's whole content, or `OSError` EIO naming the member.
+
+        The stdlib decoders fail a damaged member with their own exceptions (`BadZipFile` on a bad CRC or header,
+        `RuntimeError` when encrypted, `zlib.error` and `LZMAError` on a broken stream, `NotImplementedError` on an
+        unknown method, `KeyError` for a name gone from a rewritten archive, `tarfile.ReadError` on a short sparse
+        member), and bzip2 with an `OSError` that has no errno. The engine API admits only an `OSError` with an errno
+        (the FUSE adapter returns it as is), so each becomes EIO here. An in-place read that comes back shorter than
+        the indexed size is a truncated archive and fails the same way, rather than promoting part of the member.
+        """
+        try:
+            data = self._extract(member)
+        except OSError as error:
+            if isinstance(error.errno, int) and error.errno > 0:
+                raise
+            raise OSError(errno.EIO, f'Cannot read archive member: {error}', str(pure)) from error
+        except Exception as error:
+            kind = type(error).__qualname__ if type(error).__module__ == 'builtins' \
+                else f'{type(error).__module__}.{type(error).__qualname__}'
+            raise OSError(errno.EIO, f'Cannot read archive member: {kind}: {error}', str(pure)) from error
+        if len(data) != member.size:
+            raise OSError(errno.EIO, f'Archive member is {len(data)} bytes where its index has {member.size}',
+                          str(pure))
+        return data
+
     # -- staged re-sync ---------------------------------------------------------------------------------------------
 
     def _populate(self) -> bool:
@@ -541,7 +576,7 @@ class ArchiveTier:
             raise IsADirectoryError(errno.EISDIR, 'Is a directory', str(pure))
         if member.kind == 'symlink':
             raise OSError(errno.EINVAL, 'Cannot read a symlink as a file', str(pure))
-        data = self._extract(member)
+        data = self._member_bytes(member, pure)
         if size < 0:
             return data[offset:] if offset else data
         return data[offset:offset + size]

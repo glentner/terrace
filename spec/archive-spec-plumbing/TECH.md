@@ -3,11 +3,11 @@ slug: archive-spec-plumbing
 title: Make archive sources reachable from a spec file
 kind: feature
 appetite: big
-status: blocked
+status: in_progress
 branch: feature/archive-spec-plumbing
 base: main
-current_phase: done
-last_updated: '2026-11-28'
+current_phase: P5
+last_updated: '2026-12-16'
 phases:
 - id: P1
   name: The engine serves a direct-update archive source, registered with no marker
@@ -19,7 +19,7 @@ phases:
   parallel: false
   hammerable: false
   hill: uphill
-  verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p1
+  verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all
 - id: P2
   name: A tar.gz bundle is pulled into the durable tier, journaled and counted
   status: done
@@ -32,7 +32,7 @@ phases:
   parallel: false
   hammerable: false
   hill: uphill
-  verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p2
+  verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all
 - id: P3
   name: Every mutating engine call over an archive source fails EROFS
   status: done
@@ -60,10 +60,10 @@ phases:
   parallel: false
   hammerable: false
   hill: uphill
-  verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p4
+  verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all
 - id: P5
   name: The mount test, the documents and the figures
-  status: done
+  status: in_progress
   satisfies:
   - R10
   - R11
@@ -72,7 +72,7 @@ phases:
   parallel: false
   hammerable: false
   hill: uphill
-  verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5
+  verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all
 review:
   last_reviewed_commit: fcb11dcf47dd787c2cdd59ae2e5e2d16d913f499
   verdict: changes-requested
@@ -173,6 +173,62 @@ where libfuse loads, as this development host does. Every mode's lane check also
 accepted. D3, D4, D5, D6 and D7 are recorded as GOAL Clarifications. No deferrals were ruled.
 `test_rewritten_archive_is_refused_at_restart` and the signature half of `enlist` stand.
 
+**Remediation of review cycle 1 (amendment, build, 2026-12-16).** The maintainer signed off the routing
+of `REVIEW.md` on 2026-12-16 (§ *Sign-off on review cycle 1*), with F2 ruled into R8 for archive sources
+(`GOAL.md` § *Clarifications*). `main` was merged into the branch first (`4d406cb`); its merge base moved
+from `184115f` to `55cc51b`, so the frozen gate's `harness` and `ids` modes, which take
+`git merge-base HEAD origin/main`, now diff against `55cc51b`. `main` changed no file under `tests/` or
+`src/`, so both read the same cycle lines as before. On the merged tree `setup` and the profile's
+`verify` were green: lint ok, 947 passed and 7 xfailed.
+
+- **Reopened:** P1 (F1 and F2 for zip and tar; R8), P2 (F1 and F2 for tar.gz, F3's `bundle_path`, S3;
+  R7, R8), P4 (F3's name rule, S1, S2, S4; R1, R2, R5) and P5 (the figures the new rows change, and
+  F4; R11). The findings share files (`tier/archive.py`, `tests/engine/test_archive_source.py`,
+  `tests/tier/test_spec.py`, `AGENTS.md`, this file), so the four phases are built as one combined tree
+  and committed together.
+- **Retuned gate.** Each reopened phase's `verify:` becomes the latest done gate, `check_outcomes.py p5`,
+  which re-runs every earlier phase's rows, mutants and lane, plus the class checkers in
+  `remediation/review1.py` (`all`: every row the checkers name passes, then 35 mutants each killed by
+  their guarding rows, and two equivalents listed with their reasons). The frozen `verify/` is not
+  edited. The four phases share the one command, so it runs once on the final tree and that run stands
+  for all four.
+- **Checkers** (`remediation/review1.py`, mutants in `remediation/review1_mutants.py`, each anchored on
+  text inside one function): C1-F1 to C1-F3 and C1-S1 to C1-S4, one per finding of review cycle 1.
+- **F1, as a class:** a member read fails only with an `OSError` that carries an errno. Every decoder
+  failure becomes `OSError` EIO naming the member at the adapter (`ArchiveTier._member_bytes`), and so
+  does an in-place read shorter than the index's size, which before returned part of the member and
+  promoted it under the full size. Pinned through the engine API, twelve shapes: zip with a bad CRC, a
+  bad local header, an encrypted member, a broken deflate stream, a broken LZMA stream, a broken bzip2
+  stream (an `OSError` with no errno, which mfusepy turns into `EINVAL`), an unknown method, and a
+  member renamed under a mount (`KeyError`); tar and tar.gz with a member cut short and a sparse member
+  cut short (`tarfile.ReadError`). `EOFError`, named in the routing, is raised by no member read: a
+  stream that ends early fails zipfile's CRC check first, and the tar.gz bundle is read by offset. It is
+  raised by the pull at `start`, which S3's row pins and `issues/engine-error-mapping.md` owns.
+- **F2:** a promotion over an archive source makes each stage directory with owner `rwx` added to the
+  mode the catalog records (`materialize_dirs`'s `owner`, `TransferPool.copy`'s `dir_owner`, set by the
+  engine when the source is an archive). The routing said owner `wx`; read is added because
+  `PosixTier.usage`, the rebuild oracle, walks the stage and skips a directory it cannot list. POSIX and
+  S3 sources keep exact bits: they stay with `issues/source-directory-mode.md`, whose Notes now record
+  the S3 case as measured. Pinned for all three types with directories stored `0o555` and `0o000`.
+- **F3:** the parser refuses a tier name that starts with `.` or holds `/`, `..` or a NUL, at every
+  position; the routing named the first three, and NUL is added because a NUL in the bundle's file name
+  fails `open` with `ValueError`. `bundle_path` refuses a name whose file would not be a non-dot entry
+  directly in `.terrace/bundles/`, so a hand-built spec is refused at start before any pull.
+- **S1, S2:** the sweeps over `_validate_stack`'s overlap keys and `_refuse_staging` found two mutants no
+  input can observe: dropping `root == other_root` (implied by `is_relative_to`), and dropping the
+  non-table skip in `_refuse_staging` (a `[[tier]]` entry that is not a table fails `TierSpec.from_data`
+  with `AttributeError` either way). The checker plants both and asserts they survive.
+- **S3, S4:** tests only; the code at the reviewed commit was right.
+- **F4** is written and held out of the branch: the maintainer has not seen the diff to the
+  high-blast-radius table. P5 stays `in_progress` until it lands on his answer; no gate checks it.
+- **Gate run** (2026-12-16, on the staged tree of this commit, log `.local/archive-spec-plumbing/gate-2.log`):
+  lint ok; `check_outcomes.py p5` ok (110 named rows, four frozen mutants killed, stages, harness,
+  examples, collect, docs, ledger, figures, ids against `55cc51b`, lane 992 passed and 7 xfailed);
+  `review1.py all` ok (45 rows, 35 mutants killed, two equivalents). One earlier run was stopped by
+  hand before any red, to wrap four lines past 120 characters; it is not an attempt. The unit lane
+  under `-n auto`, `main` against this branch back to back: 32.4 s and 32.3 s against 31.8 s and
+  32.0 s.
+
 ---
 
 ## Phase P1 — The engine serves a direct-update archive source, registered with no marker
@@ -229,6 +285,9 @@ cleanly, and lists and reads every member through the engine API. Nothing parses
 - [x] `tests/tier/test_archive.py`: `test_directory_without_mode_is_searchable[zip|tar]`,
   `test_duplicate_member_last_wins[zip|tar]`, `test_hard_link_reads_its_target` and
   `test_sparse_member_reads_its_bytes`.
+- [x] *Review 1 (2026-12-16):* F1 for zip and tar, `ArchiveTier._member_bytes` and
+  `tests/engine/test_archive_member_errors.py`; F2 for zip and tar,
+  `test_member_below_a_directory_without_owner_write_reads[zip-*|tar-*]`.
 - **Verify:** `tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p1`.
   - Every row above passes.
   - The unit lane has no failure, exactly the nine stage xfails, and at least 842 plus 17 passes.
@@ -298,6 +357,8 @@ members read at their offsets.
        pending.
 - [x] `tests/tier/test_posix.py`: `test_usage_counts_staged_bundles`. A bundle counts; a temp beside it,
   `partial/` and `marker` do not.
+- [x] *Review 1 (2026-12-16):* F1 and F2 for tar.gz; F3's `bundle_path` check and
+  `test_unsafe_source_name_writes_no_bundle[*]`; S3, `test_failed_bundle_pull_resolves_its_intent`.
 - **Verify:** `tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p2`.
   - P1's and P2's rows all pass.
   - Nine stage xfails, and at least 842 plus 26 passes.
@@ -406,6 +467,10 @@ pinned at their new stops in the same commit.
     step") states the new record: 2 passing and 7 expected failures, with their stops.
   - The `tests/` row's `(blocked, REFUSAL)` wording follows the code.
   - § Commands' helper paragraph no longer implies a `staging` path.
+- [x] *Review 1 (2026-12-16):* F3's name rule (`TierSpec._refuse_unsafe_name`) at every position; S1,
+  `test_s3_url_is_compared_as_written[*]`; S2, `test_staging_names_only_a_shared_posix_stage_as_holder[*]`;
+  S4, `test_sync_refused_on_every_tier_but_tar_gz[*]`; `PLAN.md` § *Configuration* and the ArchiveTier
+  bundle sentence say what the tree now does.
 - **Verify:** `tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p4`.
   - All rows of P1–P4 pass, including the kept helper and support tests.
   - `examples`: the gate takes the two single-bundle examples from the root `PLAN.md` as written,
@@ -488,6 +553,13 @@ Linux host with `/dev/fuse`, and here the test skips by the platform gate. The r
     `promote` intent with no entry and `detail.kind == 'bundle'`.
 
   Each note cites `spec/archive-spec-plumbing/`.
+- [x] *Review 1 (2026-12-16):* the `AGENTS.md` figures and timings for the rows the remediation adds.
+- [ ] *Review 1 (2026-12-16), F4:* the high-blast-radius table: rows for `_stage_bundle`, `read_only` with
+  `_refuse` and every `EROFS` guard (the four the review found unlisted: `mkdir`, `unlink`, `rmdir`,
+  `_set_meta`), `enlist`, and the homes this remediation adds (`_stage_dir_owner`, `materialize_dirs`,
+  `_member_bytes`, `bundle_path`, `_refuse_unsafe_name`); the `engine/transfer.py — copy` row's "single
+  place" wording; the short list's `engine/overlay.py` row. Written and held off the branch until the
+  maintainer approves the table diff.
 - **Verify:** `tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5`.
   - Every row of P1–P5 passes.
   - `collect`: R10's test is collected under `integration` only, and here it skips naming Linux.

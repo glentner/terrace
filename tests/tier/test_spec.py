@@ -8,10 +8,11 @@ from __future__ import annotations
 
 # Standard libs
 import os
+import tomllib
 from pathlib import Path
 
 # External libs
-from pytest import mark, raises
+from pytest import MonkeyPatch, mark, raises
 
 # Internal libs
 from terrace.core.units import Rate
@@ -600,3 +601,103 @@ def test_stage_root_containing_the_archive_overlaps(tmp_path: Path) -> None:
     spec = OverlaySpec.parse(stack(archive(location=location), posix('scratch', tmp_path / 'data' / 'stage'),
                                    state=str(tmp_path / 'state')))
     assert spec.source.path == str(tmp_path / 'data' / 'space.zip')
+
+
+# -- tier names, the overlap keys of remote roots, the staging holder, and `sync` off tar.gz -----------------------
+
+UNSAFE_NAMES = {'dot': '.cold', 'dotdot': '..', 'slash': 'a/b', 'escape': '../../../outside', 'inner-dotdot': 'a..b',
+                'nul': 'a\0b'}
+
+
+@mark.parametrize('case', list(UNSAFE_NAMES))
+def test_tier_name_that_is_not_one_path_component_is_refused(case: str) -> None:
+    """A name may become a file name, so one that starts with '.', or holds '/', '..' or a NUL, is refused anywhere."""
+    name = UNSAFE_NAMES[case]
+    for tiers in ([archive('tar.gz', name=name, location='{ type = "posix", path = "/data/space.tar.gz" }'),
+                   posix('scratch', '/scratch/space')],
+                  [posix('src', '/data/space', role='source'), posix(name, '/scratch/space')]):
+        text = stack(*tiers).replace(f'name = "{name}"', 'name = "' + name.replace('\0', '\\u0000') + '"')
+        with raises(SpecError) as caught:
+            OverlaySpec.parse(text)
+        assert str(caught.value).startswith(f'Invalid tier name {name!r}: a name cannot start with ".", or contain')
+
+
+def test_tier_name_with_an_inner_dot_loads() -> None:
+    """One dot inside a name, a dash or an underscore leaves it one plain path component."""
+    source = archive('tar.gz', name='cold.v2', location='{ type = "posix", path = "/d/s.tar.gz" }')
+    spec = OverlaySpec.parse(stack(source, posix('scratch-1', '/scratch/space'),
+                                   posix('node_shm', '/dev/shm/x', scope='node')))
+    assert [tier.name for tier in spec.tiers] == ['cold.v2', 'scratch-1', 'node_shm']
+
+
+@mark.parametrize('remote', ['tier', 'location'])
+def test_s3_url_is_compared_as_written(tmp_path: Path, monkeypatch: MonkeyPatch, remote: str) -> None:
+    """
+    An S3 url, a tier's or an archive location's, is never resolved as a path: a POSIX root at the path the url
+    would resolve to from the working directory does not overlap it, and an S3 root under the url's prefix does.
+    """
+    monkeypatch.chdir(tmp_path)
+    url = 's3://bucket/prefix/space.zip' if remote == 'location' else 's3://bucket/prefix'
+    lookalike = os.path.realpath(url)
+    assert Path(lookalike).is_relative_to(tmp_path)
+    if remote == 'location':
+        source = archive(location=f'{{ type = "s3", url = "{url}" }}')
+        under = 'name = "objects"\ntype = "s3"\nurl = "s3://bucket/prefix"\nscope = "node"'
+        tiers = [source, posix('scratch', lookalike)]
+    else:
+        source = posix('src', tmp_path / 'data', role='source')
+        under = 'name = "objects"\ntype = "s3"\nurl = "s3://bucket/prefix/deeper"\nscope = "node"'
+        tiers = [source, posix('scratch', lookalike), f'name = "bucket"\ntype = "s3"\nurl = "{url}"\nscope = "node"']
+    assert OverlaySpec.parse(stack(*tiers, state=str(tmp_path / 'state'))).tiers[1].path == lookalike
+    with raises(SpecError, match="Tier roots overlap: '(archive|bucket)' and 'objects'"):
+        OverlaySpec.parse(stack(*tiers, under, state=str(tmp_path / 'state')))
+
+
+STAGING_BELOW = {
+    's3-below': ('name = "objects"\ntype = "s3"\nurl = "s3://bucket/stage"', None),
+    'source-below': (posix('second', '/scratch/space', role='source'), None),
+    'not-a-table': ('', None),
+    'defaults': ('name = "scratch"\ntype = "posix"\npath = "/scratch/space"', 'scratch'),
+}
+
+
+@mark.parametrize('case', list(STAGING_BELOW))
+def test_staging_names_only_a_shared_posix_stage_as_holder(case: str) -> None:
+    """
+    The retired key's refusal names the tier below the source as the bundle's holder only when that tier is a
+    shared POSIX stage tier (role and scope as their defaults read); any other tier below, or an entry that is not a
+    table, is not named, and the refusal says the spec has no such tier.
+    """
+    body, holder = STAGING_BELOW[case]
+    source = {'name': 'cold', 'type': 'tar.gz', 'role': 'source', 'staging': '/scratch/space.tar',
+              'location': {'type': 'posix', 'path': '/data/space.tar.gz'}}
+    if case == 'not-a-table':
+        tables = [source, 'scratch']
+    else:
+        tables = [source, tomllib.loads(body)]
+    with raises(SpecError) as caught:
+        OverlaySpec.from_data({'overlay': {'name': 'archived', 'state': '/data/state'}, 'tier': tables})
+    message = str(caught.value)
+    assert message.startswith("The staging key is retired (tier 'cold')")
+    if holder is None:
+        assert message.endswith('the root of the shared POSIX stage tier directly below the source, '
+                                'which this spec does not have, and counts against its limits')
+    else:
+        assert f"the root of {holder!r}, the shared POSIX stage tier directly below the source" in message
+
+
+@mark.parametrize('kind', ['posix', 's3'])
+def test_sync_refused_on_every_tier_but_tar_gz(kind: str) -> None:
+    """`sync` rate-limits a tar.gz re-sync only; on a POSIX or S3 tier, source or stage, it is refused, naming it."""
+    sync = 'sync = { max_frequency = "4/day" }'
+    if kind == 'posix':
+        source, stage = posix('src', '/data/space', role='source', extra=sync), posix('fast', '/fast/space', extra=sync)
+        plain = posix('src', '/data/space', role='source')
+    else:
+        source = f'name = "src"\ntype = "s3"\nurl = "s3://bucket/space"\nrole = "source"\n{sync}'
+        stage = f'name = "fast"\ntype = "s3"\nurl = "s3://bucket/fast"\n{sync}'
+        plain = 'name = "src"\ntype = "s3"\nurl = "s3://bucket/space"\nrole = "source"'
+    for tiers, name in (([source, posix('fast', '/fast/space')], 'src'), ([plain, stage], 'fast')):
+        with raises(SpecError) as caught:
+            OverlaySpec.parse(stack(*tiers))
+        assert str(caught.value) == f"The sync setting is only valid for tar.gz tiers (tier {name!r})"

@@ -20,12 +20,13 @@ of any file below it fails `EACCES` for a user who is not root.
 
 - **An S3 source.** `S3Tier` reports every directory with no mode (`src/terrace/tier/s3.py:122`, `:130`,
   `:149`), so each is cataloged `0o644`, and opening a file one level down or deeper fails as above.
-  This is read from the code, by the same mechanism measured over a ZIP whose directories carry no
-  mode (`spec/archive-spec-plumbing/research/06-read-path.md` § 2). It is not reproduced on S3: no S3
-  test promotes a nested file adopted from the source.
-- **A directory whose own mode lacks owner `w` or `x`** (`0o555`, say), at any source. The stage copy
-  gets the exact bits, and nothing can be created inside it, so every promotion below it fails the
-  same way (brief 06 § 3).
+  Measured over the S3 tier on an in-memory store, as a user who is not root (Notes, 2026-12-16); the
+  same mechanism was first measured over a ZIP whose directories carry no mode
+  (`spec/archive-spec-plumbing/research/06-read-path.md` § 2). No test in the suite promotes a nested
+  file adopted from an S3 source.
+- **A directory whose own mode lacks owner `w` or `x`** (`0o555`, say), at a POSIX or S3 source. The
+  stage copy gets the exact bits, and nothing can be created inside it, so every promotion below it
+  fails the same way (brief 06 § 3). Over an archive source this case is fixed (below).
 
 A host that runs the tests as root hides both.
 
@@ -33,8 +34,11 @@ A host that runs the tests as root hides both.
 
 Pre-existing on `main` for any source. `archive-spec-plumbing` met it over a ZIP and fixed it in the
 archive adapter, which now reports `0o755` for a directory with no mode, so its read path stays open
-without touching `_adopt`. `engine/overlay.py` is on the high-blast-radius list, and the S3 source and
-the owner-bits case are outside that cycle's GOAL.
+without touching `_adopt`. Its review then ruled the owner-bits case in for archive sources (that
+cycle's `GOAL.md`, Clarification of review 1): over an archive source a promotion gives each stage
+directory it makes owner read, write and search beside the archive's bits, and the catalog keeps the
+archive's mode. `engine/overlay.py` is on the high-blast-radius list, and the S3 source and the
+owner-bits case at a POSIX or S3 source are outside that cycle's GOAL.
 
 ## Outcome / vision
 
@@ -55,6 +59,10 @@ the directories above it, and the overlay still presents each directory's own mo
 - Shaping decides whether the stage's ancestors take the source's bits with owner `wx` added, or are
   created searchable and given their bits after the promotion, and what an eviction that empties such a
   directory leaves behind.
-- Related: `issues/archive-tier-test-coverage.md`; `spec/archive-spec-plumbing/` (the archive case, fixed
-  in the adapter).
+- Related: `issues/archive-tier-test-coverage.md`; `spec/archive-spec-plumbing/` (the archive cases: the
+  mode-less directory in the adapter, the owner bits at promotion).
 - Found by: `archive-spec-plumbing`'s research brief 06, at its plan step (2026-11-28).
+- 2026-12-16, measured by an assessment of the whole tree at `184115f`: with the S3 tier over an
+  in-memory store, as a user who is not root, directories are adopted with mode `0o644`, and opening a
+  nested file raises `PermissionError` (`EACCES`) on its stage directory
+  (`issues/stat-owner-and-blocks.md`).

@@ -85,6 +85,8 @@ Draft R-IDs, to be firmed up at promotion.
 ## Related materials
 
 - `issues/source-directory-mode.md` (on the `archive-spec-plumbing` branch): the mode on the same line.
+  - 2026-12-16: that seed now records this measurement of the S3 case, and no longer reads it from the
+    code alone.
 - `issues/ci-integration-lane.md`: a POSIX conformance suite on a real mount finds this class by
   measurement.
 - `spec/posix-surface-gaps/`: the owner of a created entry.

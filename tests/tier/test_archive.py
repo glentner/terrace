@@ -26,7 +26,7 @@ from terrace.state.registry import TierRegistry
 from terrace.tier.protocol import Tier, FileMeta, TierUsage
 from terrace.tier.spec import S3Spec, LocationSpec
 from terrace.tier.archive import (ArchiveTier, InnerLocation, PosixInnerLocation, S3InnerLocation,
-                                inner_location, _zip_mtime)
+                                inner_location, bundle_path, _zip_mtime)
 
 
 pytestmark = mark.unit
@@ -643,3 +643,18 @@ def test_sparse_member_reads_its_bytes(db: Database, tmp_path: Path) -> None:
     assert arc.read(P('/holes.bin'), offset=8190, size=4) == b'\x00\x00wo'
     assert arc.read(P('/after.txt')) == b'end'
     assert tier(db, path, 'tar', name='arc').read(P('/holes.bin')) == expected     # from the cached index too
+
+
+@mark.parametrize('name', ['', '.cold', '..', 'a/b', '../../outside', '/abs', 'a\0b'],
+                  ids=['empty', 'dot', 'dotdot', 'slash', 'escape', 'absolute', 'nul'])
+def test_bundle_path_refuses_a_name_that_leaves_the_bundle_directory(tmp_path: Path, name: str) -> None:
+    """A bundle is `<name>.tar` directly in `.terrace/bundles/`, not dot-named; any other name is refused."""
+    with raises(ValueError, match='cannot name a bundle file'):
+        bundle_path(tmp_path / 'scratch', name)
+
+
+def test_bundle_path_of_a_plain_name(tmp_path: Path) -> None:
+    """A plain name, inner dots included, gives a file directly in the bundle directory; no disk access."""
+    for name in ('cold', 'cold.v2', 'a..b'):
+        assert bundle_path(tmp_path / 'scratch', name) == tmp_path / 'scratch' / '.terrace' / 'bundles' / f'{name}.tar'
+    assert not (tmp_path / 'scratch').exists()

@@ -16,6 +16,7 @@ import shutil
 import hashlib
 import tarfile
 import zipfile
+import dataclasses
 from pathlib import Path, PurePosixPath
 
 # External libs
@@ -396,3 +397,89 @@ quota = {{ size = 1024, files = 100 }}
     assert isinstance(engine.source, ArchiveTier)
     assert read_all(engine, '/headed/big.bin') == BIG
     assert (tmp_path / 'scratch' / 'headed' / 'big.bin').read_bytes() == BIG
+
+
+# -- a directory member whose mode lacks owner write, an unsafe source name, a pull that fails -------------------
+
+def build_read_only_tree(directory: Path, fmt: str, mode: int) -> Path:
+    """`ro/` and `ro/inner/` stored with `mode`, and `ro/inner/file.txt` at `0o444`: an archive of a read-only tree."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f'tree.{fmt}'
+    data = b'a member of a read-only tree'
+    if fmt == 'zip':
+        with zipfile.ZipFile(path, mode='w') as archive:
+            for name in ('ro/', 'ro/inner/'):
+                info = zipfile.ZipInfo(name, date_time=ZIP_DATE)
+                info.external_attr = (stat.S_IFDIR | mode) << 16 | 0x10
+                archive.writestr(info, b'')
+            info = zipfile.ZipInfo('ro/inner/file.txt', date_time=ZIP_DATE)
+            info.external_attr = (stat.S_IFREG | 0o444) << 16
+            archive.writestr(info, data)
+        return path
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode='w') as archive:
+        for name in ('ro', 'ro/inner'):
+            info = tarfile.TarInfo(name)
+            info.type, info.mode, info.mtime = tarfile.DIRTYPE, mode, 111.0
+            archive.addfile(info)
+        info = tarfile.TarInfo('ro/inner/file.txt')
+        info.size, info.mode, info.mtime = len(data), 0o444, 111.0
+        archive.addfile(info, io.BytesIO(data))
+    content = buffer.getvalue()
+    path.write_bytes(gzip.compress(content, mtime=0) if fmt == 'tar.gz' else content)
+    return path
+
+
+@mark.parametrize('mode', [0o555, 0o000], ids=['555', '000'])
+@mark.parametrize('fmt', FORMATS)
+def test_member_below_a_directory_without_owner_write_reads(tmp_path: Path, stopped: list, fmt: str,
+                                                            mode: int) -> None:
+    """
+    A member below directories the archive records without owner write reads its bytes. The overlay presents each
+    directory's recorded mode; on the stage the promotion made them with owner read, write and search added, so a
+    user who is not root can rename the copy into them and the stage's usage walk reaches it. Run as root, the read
+    alone would pass on exact bits; the stage modes are asserted for that reason.
+    """
+    archive = build_read_only_tree(tmp_path / 'data', fmt, mode)
+    engine = started(archive_spec(tmp_path, archive, fmt), stopped)
+    assert read_all(engine, '/ro/inner/file.txt') == b'a member of a read-only tree'
+    scratch = tmp_path / 'scratch'
+    for directory in ('ro', 'ro/inner'):
+        assert engine.getattr('/' + directory).mode == mode
+        assert stat.S_IMODE((scratch / directory).stat().st_mode) == mode | stat.S_IRWXU
+    assert stat.S_IMODE((scratch / 'ro' / 'inner' / 'file.txt').stat().st_mode) == 0o444
+    assert engine.registry.usage('scratch') == engine.tiers['scratch'].usage()
+    assert engine.journal.pending() == []
+
+
+@mark.parametrize('name', ['.cold', 'a/b', '../../../outside'], ids=['dot', 'slash', 'escape'])
+def test_unsafe_source_name_writes_no_bundle(tmp_path: Path, stopped: list, name: str) -> None:
+    """
+    A hand-built spec, which no parser checked, whose tar.gz source's name is not one plain path component is
+    refused at start before any bundle is pulled: nothing is written outside the tier roots, and nothing is counted.
+    """
+    archive = build_archive(tmp_path / 'data', 'tar.gz')
+    spec = archive_spec(tmp_path, archive, 'tar.gz')
+    spec = OverlaySpec(name=spec.name, state=spec.state,
+                       tiers=(dataclasses.replace(spec.tiers[0], name=name), spec.tiers[1]))
+    with raises(ValueError, match='cannot name a bundle file'):
+        started(spec, stopped)
+    written = [path for path in tmp_path.rglob('*') if path.is_file() and path.suffix == '.tar']
+    assert written == []
+    assert stopped[0].journal.pending() == []
+
+
+def test_failed_bundle_pull_resolves_its_intent(tmp_path: Path, stopped: list) -> None:
+    """
+    A tar.gz source whose stream ends early fails the start at the pull. The pull's intent is resolved, nothing is
+    left in the bundle directory, and nothing is counted. (The type the start raises is
+    issues/engine-error-mapping.md's.)
+    """
+    archive = build_archive(tmp_path / 'data', 'tar.gz')
+    archive.write_bytes(archive.read_bytes()[:-64])
+    with raises(EOFError):
+        started(archive_spec(tmp_path, archive, 'tar.gz'), stopped)
+    engine = stopped[0]
+    assert engine.journal.pending() == []
+    assert list(bundle_of(tmp_path).parent.iterdir()) == []
+    assert engine.registry.usage('scratch') == TierUsage(bytes=0, files=0)

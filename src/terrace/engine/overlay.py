@@ -99,6 +99,13 @@ class OverlayEngine:
         # raises EROFS before it takes a lock or admits anything, so nothing is queued or marked dirty and no replay
         # ever re-packs the archive. Set once here and never changed.
         self.read_only = spec.source.type in ARCHIVE_TYPES
+        # A directory a promotion makes on a stage carries owner read, write and search besides the mode the catalog
+        # records, over an archive source: an archive of a read-only tree records its directories `0o555`, and with
+        # those exact bits on the stage nothing could be renamed into one, so every member below it would fail EACCES
+        # for a user who is not root. The catalog keeps the archive's mode, which is what `getattr` reports. Read is
+        # added so `PosixTier.usage` can walk the directory. Other sources keep exact bits:
+        # issues/source-directory-mode.md.
+        self._stage_dir_owner = stat.S_IRWXU if self.read_only else 0
         # `_handles_mutex` guards the open-handle table, each handle's `marked_dirty` and `changing`, and the hop
         # records in `_hops`. A hop has a record from the moment its copy first looks at the holder until the hop
         # decides, keyed by (entry id, holder tier); its value says a change to the holder's bytes met the hop.
@@ -834,7 +841,8 @@ class OverlayEngine:
             with self._source_lock if on_source else contextlib.nullcontext():
                 current = self._lookup_again(entry, watch) if on_source else entry
                 self.transfers.copy(entry.path, self.tiers[fastest.tier], target, action='promote',
-                                    now=self.clock(), src_path=self._held_path(current, fastest.tier))
+                                    now=self.clock(), src_path=self._held_path(current, fastest.tier),
+                                    dir_owner=self._stage_dir_owner)
             return target.name
         return fastest.tier
 

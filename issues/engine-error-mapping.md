@@ -152,6 +152,10 @@ Draft R-IDs, to be firmed up at promotion.
 - 2026-11-28 (`spec/archive-spec-plumbing/`): archive sources are now reachable from a spec file, and
   with them one more escape: a corrupt archive raises `zipfile.BadZipFile` or `tarfile.ReadError` from
   the adapter's scan, not an `OSError`, at `start` on a first start (that cycle's research brief 06,
-  § 3 and § 5).
+  § 3 and § 5). The pull of a tar.gz whose stream ends early raises `EOFError` at `start` the same way,
+  with its intent resolved (`tests/engine/test_archive_source.py`,
+  `test_failed_bundle_pull_resolves_its_intent`). A member read does not escape: the archive adapter
+  fails every damaged member with `OSError` EIO naming it (`ArchiveTier._member_bytes`, after that
+  cycle's first review).
 - Found by: the invariant audit run during the software-factory port (2026-08-22), engine-core-invariants
   brief, divergence D.

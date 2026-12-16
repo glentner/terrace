@@ -219,6 +219,7 @@ class TierSpec:
         name = data.get('name')
         if not isinstance(name, str) or not name:
             raise SpecError(f'Every [[tier]] requires a name (found {name!r})')
+        cls._refuse_unsafe_name(name)
         where = f'tier {name!r}'
         _reject_unknown(data, TIER_KEYS, where)
         kind = data.get('type')
@@ -250,6 +251,17 @@ class TierSpec:
             else WritebackSpec.from_data(data.get('writeback', {}), where)
         return cls(name=name, type=kind, path=path, url=url, s3=s3, role=role, scope=scope, quota=quota,
                    writeback=writeback, location=location, max_frequency=max_frequency)
+
+    @staticmethod
+    def _refuse_unsafe_name(name: str) -> None:
+        """
+        A tier's name becomes a file name (a tar.gz source's staged bundle is `<name>.tar` in the durable tier), so
+        it must be one plain path component: a name with `/` or `..` would put that file in another directory, or
+        outside every tier root, and a dot name is one `PosixTier.usage` does not count. The rule binds every tier.
+        """
+        if name.startswith('.') or '/' in name or '..' in name or '\0' in name:
+            raise SpecError(f'Invalid tier name {name!r}: a name cannot start with ".", or contain "/", ".." '
+                            f'or a NUL, since it may name a file')
 
     @staticmethod
     def _refuse_sharded(kind: str, data: dict, where: str) -> None:

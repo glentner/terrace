@@ -659,7 +659,8 @@ Adapters:
      source of many bundles (below) bounds that cost to the touched bundle.
 
      The bundle lives at `.terrace/bundles/<source tier>.tar` in the durable tier's root, a
-     name no overlay entry can take, and is never listed. A mount that finds it absent pulls it
+     name no overlay entry can take, and is never listed; the parser admits only tier names that
+     keep it there (§ *Configuration*). A mount that finds it absent pulls it
      under a journal intent and counts it as one file at its uncompressed size; a mount that finds
      it in place pulls and counts nothing.
 
@@ -1249,9 +1250,14 @@ The two single-bundle examples load as written: the ZIP above one shared POSIX s
 tar.gz as shown. The sharded example is refused at load, naming the tier and its seed,
 `issues/sharded-archive-sources.md`. Over any archive source the parser requires exactly one shared
 POSIX stage tier directly below the source, refuses an archive type at a stage position, and refuses
-`sync` on a `zip` or `tar` source, which has no re-sync to rate-limit. Over an archive source every
-mutating engine call fails `EROFS`; through the mount a hard link stays `EPERM` and an xattr write
-`ENOTSUP`, the FUSE layer's defaults (`issues/archive-journaling-and-locking.md`).
+`sync` on every tier but a `tar.gz` source, the one type with a re-sync to rate-limit. Every tier's
+name is one plain path component, since a `tar.gz` source's name names its bundle: a name that starts
+with `.`, or holds `/`, `..` or a NUL, is refused at load. Over an archive source every mutating
+engine call fails `EROFS`; through the mount a hard link stays `EPERM` and an xattr write `ENOTSUP`,
+the FUSE layer's defaults (`issues/archive-journaling-and-locking.md`). A member the archive cannot
+return whole (damaged, encrypted, compressed by a method the stdlib lacks, or cut short) fails its
+read `EIO`. A promotion gives each stage directory it makes owner read, write and search beside the
+archive's mode, which the catalog keeps, so a member below a directory stored `0o555` reads.
 
 
 CLI surface
