@@ -225,6 +225,12 @@ prerequisite for the three archive cycles after it; the documents say exactly wh
   `commit_row`, `commit_upstream`, `commit_to_shared` and `evict_copy` are not refused: they act only
   on admitted writes, and with every write refused they do nothing. (The foreman's ruling at the PLAN
   gate; resolved 2026-11-28.)
+- **Q (R8, review 1 F2):** Does "every member read" cover a member below a directory member whose mode
+  lacks owner write, such as `0o555`? — **A:** Yes, for an archive source of each of the three types:
+  read as a user who is not root, every member below such a directory SHALL return the archive's
+  bytes, as it does below a `0o755` one. The catalog keeps the mode the archive records. The same
+  question for POSIX and S3 sources is `issues/source-directory-mode.md`'s. (The maintainer's ruling
+  at review 1; resolved 2026-12-16.)
 
 ## Related materials
 

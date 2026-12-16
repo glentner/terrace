@@ -166,3 +166,17 @@ needs the maintainer's sign-off recorded here.
 - **S3:** a test that a failed pull resolves its intent.
 - **S4:** `sync` is refused on every tier but `tar.gz`, which is the message P4's refusal already
   writes for other tier types.
+
+## Sign-off on review cycle 1 (2026-12-16)
+
+The maintainer signed off the remediation as routed above, F1 to F4 and S1 to S4, on 2026-12-16.
+
+- **F2 is ruled yes:** R8 covers a `0o555` directory member, for archive sources. The reading is
+  recorded in `GOAL.md` § *Clarifications*. The POSIX and S3 cases stay with
+  `issues/source-directory-mode.md`.
+- **F4's diff to the high-blast-radius table is not yet approved.** The table is the maintainer's; the
+  diff is shown to him whole, and lands only on his answer.
+
+The human gate recorded under *Human-gate triggers* still holds until publish: a later clean cycle
+needs the maintainer's sign-off recorded here.
+
