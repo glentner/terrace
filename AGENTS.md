@@ -821,8 +821,9 @@ Violations are HIGH, not auto-CRITICAL.
 ### Known open violations
 
 Defects the harness port's audit found and reproduced, two a review of the whole tree reproduced
-on 2026-11-11, and one a design review reproduced on 2026-11-12, each recorded so a reviewer neither
-re-files it nor mistakes it for an accepted standard. **These are violations, not exceptions.** Each
+on 2026-11-11, one a design review reproduced on 2026-11-12, and seven rows an assessment of the
+whole tree added on 2026-12-16, each recorded so a reviewer neither re-files it nor mistakes it for
+an accepted standard. **These are violations, not exceptions.** Each
 names the seed that owns the repair; a cycle that touches the region should either fix it or say why
 not.
 
@@ -847,6 +848,13 @@ code and the section together.
 | 6, 7 | A **write through a handle on a stage is lost once a commit from a faster tier replaces that stage's file**. One entry can have handles open on two tiers; the faster tier's commit renames a new file over the slower tier's, a write through the older handle then returns success into a file no path reaches, and the next commit records the copy clean without it. No commit is in flight when the write is lost. Reproduced on a three-tier stack. | `issues/stage-handle-outlives-its-file.md` |
 | 5, 11 | A **cancelled rename leaks its old-path tombstone**. Rename a file, remove it before the move commits, and the masking row at the old path outlives every drain and remount; a later directory rename that brings the same name under that path raises `sqlite3.IntegrityError`, not an `OSError`. | `issues/namespace-sync-redesign.md` |
 | 8 | A **detach leaves an overlay the next node cannot mount**. After a complete rescue the database still records copies on the node-scope tiers, so a mount where those tiers are empty is refused with "audit required". | `issues/shutdown-rescue-gaps.md` |
+| 8 | A **refused mount leaves `shutdown_state = mounted`**. The engine sets the flag before it attaches a tier, so a marker refusal, a missing source root or a drifted spec leaves it set; the next attempt raises `CrashDetected` whatever refused the first. | `issues/refused-start-leaves-mounted.md` |
+| 8 | A **shutdown signal on a mount point in use reaches no drain and no rescue**. The loop-breaker's unmount is refused, `_serve_after_start` joins a FUSE loop nothing ends, and later signals do nothing. Reproduced with the injected breaker; not on a real mount. | `issues/busy-mount-point-shutdown.md` |
+| 8 | A **SIGTERM during a drain is ignored**; **one file that cannot commit aborts the drain or the rescue** and leaves the overlay `mounted` with the files behind it untried; and a **clean unmount strands the next node** as a detach does, since the node-scope tiers keep their clean copies' rows. | `issues/shutdown-rescue-gaps.md` |
+| 6 | **`delay` is not quiescence under a held handle.** A write through a marked handle runs no SQL, so `last_write` is the first write after the last mark and the file is copied whole every `delay` seconds while it is written. § 6's "defers the commit forever" holds only for a writer that reopens the file for each write. | `issues/quiescence-clock-first-write.md` |
+| 7 | **Reclaim stops behind 128 pinned copies** at the head of a tier's LRU order though droppable copies lie behind them, and a **dirty copy held open on a pressured tier is committed whole on every pass**, whatever its boundary's delay. | `issues/eviction-pinned-copies.md` |
+| 4 | `S3Tier.open_read` and a whole-object `read` **hold the object in memory**, so a promotion off an object-store source costs the file's size in the daemon. | `issues/s3-tier-whole-object-reads.md` |
+| — | An entry adopted from a source that reports no owner is **recorded as root's**, an S3 directory's time is the epoch, and `getattr` reports **no `st_blocks`**, so `du` says zero on every mount. | `issues/stat-owner-and-blocks.md` |
 | 2 | **Scheduled to change (2026-11-16)**, Decision 6: every connection opens WAL with `synchronous = NORMAL` (`state/db.py:94-95`), where the design assumes a rollback journal with `synchronous = FULL`. | `issues/state-store-journal-mode.md` |
 | 5 | **Scheduled to change (2026-11-16)**, Decisions 2 and 3, Ruling G: a change reaches a bundle source as replayed operations, each of which the adapter answers with a whole re-pack, where the design rebuilds the bundle from recorded state; row ids are reused. | `issues/namespace-sync-redesign.md` |
 | 7 | **Scheduled to change (2026-11-16)**, Rulings B and C: eviction commits a dirty copy to the source and drops a clean copy, where the design moves either one tier up and keeps a clean copy there when it has room. | `issues/eviction-one-hop.md` |
