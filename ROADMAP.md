@@ -91,9 +91,9 @@ after a kill. That needs no write-back, and it tests FUSE, the runtime, the tier
 scheduler's kill before the write-back half of the loop is built on them. Every command on a cluster
 is the maintainer's to run or to approve.
 
-`archive-spec-plumbing` landed on 2026-12-17. It filed the seed `source-directory-mode`, whose entry
-joins this section: until it is fixed, a nested file of an object-store source cannot be opened by a
-user who is not root (measured on 2026-12-16).
+`archive-spec-plumbing` has landed, and the seed it filed, `source-directory-mode`, is the section's
+fourth entry, ahead of the read-only mount: until it is fixed, a nested file of an object-store source
+cannot be opened by a user who is not root (measured on 2026-12-16).
 
 ### A refused mount leaves the overlay marked `mounted`
 
@@ -130,6 +130,17 @@ drain or rescue runs; later signals do nothing and only a kill ends it. That is 
 limit, the case the detach lifecycle exists for. Reproduced on 2026-12-16 with the injected breaker;
 the refusal on a real mount is owed by the integration lane. In the same functions as
 `shutdown-rescue-gaps`, and shaping decides whether they are one cycle.
+
+### A source directory with no mode, or without owner search, blocks promotion below it
+
+**Seed:** [`issues/source-directory-mode.md`](issues/source-directory-mode.md) · `fix` · appetite small
+
+The engine catalogs a source directory that reports no mode as `0o644`, and a promotion creates the
+stage's ancestors with those exact bits, so no file below can be promoted by a user who is not root.
+An S3 source reports every directory that way; a directory whose own mode lacks owner `w` or `x` does
+the same at any source. `archive-spec-plumbing` met it over a ZIP and fixed only the archive adapter
+(2026-11-28). Small, and placed before the read-only mount: over an S3 source a mount meets it at the
+first nested file.
 
 ### A read-only mount
 
@@ -576,16 +587,6 @@ that has been unlinked raises `LookupError` out of `mark_dirty`. The second is t
 `tempfile` pattern — create, open, unlink, write — which POSIX requires to succeed, and the adapter
 maps neither, so it reaches libfuse as an unhandled exception. The existing test covers only the read
 case.
-
-### A source directory with no mode, or without owner search, blocks promotion below it
-
-**Seed:** [`issues/source-directory-mode.md`](issues/source-directory-mode.md) · `fix` · appetite small
-
-The engine catalogs a source directory that reports no mode as `0o644`, and a promotion creates the
-stage's ancestors with those exact bits, so no file below can be promoted by a user who is not root.
-An S3 source reports every directory that way; a directory whose own mode lacks owner `w` or `x`
-does the same at any source. `archive-spec-plumbing` met it over a ZIP and fixed only the archive
-adapter (2026-11-28). Small, and independent of the order above.
 
 ### Through the mount, an object-store file is root's and no file occupies a block
 
