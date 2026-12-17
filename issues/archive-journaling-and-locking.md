@@ -205,5 +205,11 @@ Draft R-IDs, to be firmed up at promotion.
   source fails `EROFS`; the cycle that lifts that refusal owns the property: a member read returns that
   member's bytes from one archive, or fails. Measured by that cycle's third review
   (`probe_reindex_readers_r3.py`, in its git-ignored evidence).
+- 2026-12-17 (`spec/archive-spec-plumbing/`, review cycle 3): one source lookup runs inside a
+  transaction. The rename replay's `source.stat` in `_execute_namespace_locked`
+  (`engine/overlay.py:1388`) runs inside a `db.transaction()`. While every mutating call over an
+  archive source fails `EROFS`, it cannot run over an archive source. This seed's cycle, which lifts
+  that refusal, has to move that lookup out of the transaction, since inside it the SQLite write lock
+  would be taken before the archive index lock (`AGENTS.md` § 10).
 - Found by: the invariant audit run during the software-factory port (2026-08-22) — the
   tier-invariants and state-invariants briefs.

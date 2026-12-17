@@ -255,7 +255,7 @@ A CONFIRMED finding in any of these files needs a human decision before the cycl
 | `fuse/mount.py` — `shutdown`, `_on_sigint`, `_on_sigterm`, `_serve_after_start`, `_daemonize_and_serve` | The only code deciding drain versus rescue versus neither, and the `shutdown_state` it settles is what tells the next mount whether to trust its metadata. |
 | `tier/posix.py` — `put`, `_apply_meta`, `usage` | The only crash-atomic write on a POSIX source; `usage` is the rebuild oracle for the quota counters. |
 | `tier/s3.py` — `put`, `rename`, `_rename_prefix` | The atomicity contract, and the deferred-rename replay target. |
-| `tier/archive.py` — `_repack`, `index`, `_populate`, `resync`, both `atomic_write`s | Whole-dataset blast radius: one bad re-pack loses every member. |
+| `tier/archive.py` — `_repack`, `index`, `_build_maps`, `reindex`, `_populate`, `resync`, both `atomic_write`s | Whole-dataset blast radius: one bad re-pack loses every member, and a torn index publish fails a mount's first lookups. |
 | `tier/archive.py` — `_member_bytes`, `bundle_path`, `signature` (both inner locations) | `_member_bytes` is where a damaged member's decoder failure becomes `OSError` EIO (§ 11) and a short read is refused rather than promoted; `bundle_path` decides the one managed file `PosixTier.usage()` counts; `signature` is the size and modification time `TierRegistry.enlist` compares, so one that stops changing hides a rewritten archive. |
 | `tier/spec.py` — `_validate_stack`, `SUPPORTED_TYPES`, `TIER_KEYS`, `_refuse_unsafe_name` | The last gate before the engine instantiates tiers; a weakened overlap or state-dir check turns a config typo into deletion of source data, and a tier name the parser admits becomes a file name in the durable tier. |
 | `tests/engine/test_replay.py`, `tests/engine/test_model.py` | The only guards on deferred-op replay. Weakening the model's op mix, or reintroducing a skip guard, silently retires the coverage that justified closing the Phase 8 risk. |
@@ -709,12 +709,29 @@ they land, code is graded against this section as written.
   write lock (up to the 5 s busy timeout) and the `UPDATE` that moves every descendant's path, so
   renaming a large directory delays the same calls, and every replay and commit to the source, for that
   long. Lock order: **path locks → source
-  mutex → `_handles_mutex` → SQLite write lock → purge-watch mutex.** Nothing holding it calls `locks.hold`, `_ensure`,
+  mutex → archive index lock → `_handles_mutex` → SQLite write lock → purge-watch mutex.** Nothing
+  holding it calls `locks.hold`, `_ensure`,
   `getattr` or `readdir` (replay never takes a path lock; a nested `hold()` inside replay is the AB/BA
   deadlock above). Nothing acquires it inside `db.transaction()`. It is re-entrant because
   `rename` takes it around its `_vacate`, and the cut around `_serve`, which takes it again to promote
   off the source; a replay does not nest it, since it runs every row it reaches under the hold its caller
   took, through `_execute_namespace_locked`.
+- **The archive index lock** (`ArchiveTier._index_lock`, one per archive tier) guards that tier's
+  member index. `index()` takes it with a re-check inside, so the first lookups of a mount build the
+  index once and every caller gets the member and children maps as one published pair; `reindex()`
+  takes it to rescan after a re-pack. It is not a leaf, and it is held across I/O: the scan of the
+  archive, a staged bundle's `_populate` (the whole tar.gz pull and decompress, when the working copy
+  is absent), the cache read and `_persist`'s transaction, so the SQLite write lock is taken inside
+  it. It is taken under a path lock (`readdir`, through the engine's `_populate` and `source.list`),
+  under the source mutex on a promotion off the source (`source.stat` in `TransferPool.copy`, from
+  `_serve`), and under no engine lock at `start`'s root `stat`. Nothing takes it inside
+  `db.transaction()` today. One source lookup does sit inside a transaction, the rename replay's
+  `source.stat` in `_execute_namespace_locked`, and it cannot run over an archive source while writes
+  there are refused `EROFS`. The cycle that lifts the refusal has to move that lookup out of the
+  transaction, since there it would take the SQLite write lock before the index lock. Nothing called
+  under it takes an engine lock, or calls `index()` or `reindex()` again: it is a `threading.Lock`,
+  not re-entrant. Every other first lookup of a mount waits for the build, for the whole scan and,
+  when the staged bundle is absent, the whole pull.
 - **The handle mutex** (`OverlayEngine._handles_mutex`) guards the open-handle table, each handle's
   `marked_dirty` and `changing`, and the open hop records, `_hops` (§ 6). It is held for a few
   statements and never across I/O, SQL or a wait; nothing is acquired while it is held, and nothing
