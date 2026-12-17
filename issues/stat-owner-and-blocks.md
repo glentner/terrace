@@ -44,8 +44,8 @@ Measured through the engine API with `S3Tier` over obstore's in-memory store, as
 The blocks figure is read from the adapter, not measured on a mount.
 
 The `0o644` on the two directories is another seed's: `issues/source-directory-mode.md`, filed by the
-`archive-spec-plumbing` cycle on its branch and not yet on `main`. That seed reads the S3 case from
-the code. It is measured here: on the same stack, opening `/data/train/img0.bin` as uid 501 raises
+`archive-spec-plumbing` cycle, which landed on 2026-12-17. That seed reads the S3 case from the code.
+It is measured here: on the same stack, opening `/data/train/img0.bin` as uid 501 raises
 `PermissionError: [Errno 13]` on the stage directory `scratch/data/train`.
 
 ## Why it was deferred
@@ -84,7 +84,7 @@ Draft R-IDs, to be firmed up at promotion.
 
 ## Related materials
 
-- `issues/source-directory-mode.md` (on the `archive-spec-plumbing` branch): the mode on the same line.
+- `issues/source-directory-mode.md`: the mode on the same line.
   - 2026-12-16: that seed now records this measurement of the S3 case, and no longer reads it from the
     code alone.
 - `issues/ci-integration-lane.md`: a POSIX conformance suite on a real mount finds this class by

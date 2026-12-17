@@ -79,8 +79,9 @@ Draft R-IDs, to be firmed up at promotion.
   resolution, counter rebuild) without the loss report or quarantine. Building it first gives the full
   audit a tested core.
 - An archive source that is only read needs none of `issues/archive-journaling-and-locking.md`'s
-  re-pack bracket or `issues/archive-finalization-integration.md`'s batching. The read side of
-  `issues/archive-spec-plumbing.md` is enough to reach a read-only archive from a spec file.
+  re-pack bracket or `issues/archive-finalization-integration.md`'s batching. The read side, which
+  `spec/archive-spec-plumbing/` landed on 2026-12-17, is enough to reach a read-only archive from a
+  spec file.
 - 2026-11-11, the maintainer: a read-only mount is a large part of the project and not its flagship.
   What sets the project apart is write-back with delayed re-aggregation into compressed bundles at
   the source. This mode therefore follows a first pass through that loop

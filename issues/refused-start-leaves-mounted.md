@@ -47,8 +47,8 @@ attempt 2: CrashDetected: Unclean shutdown detected — audit required    [shutd
 ```
 
 The review of `archive-spec-plumbing` met the same thing over a changed archive and dropped it as
-pre-existing for every start failure (`spec/archive-spec-plumbing/REVIEW.md` on that cycle's branch,
-*Checked and dropped by the reviewer*). No seed held it.
+pre-existing for every start failure (`spec/archive-spec-plumbing/REVIEW.md`, *Checked and dropped by
+the reviewer*). No seed held it.
 
 ## Why it was deferred
 

@@ -28,10 +28,11 @@ maps to one top-level directory whose name matches the shard's stem, strictly en
 rejected if a shard lacks that directory, and for a sharded source the root holds only shards, so
 root-level files are refused. The shard set is dynamic: glob at mount, and a top-level create or
 delete adds or removes a shard in the source's default format. Shards are pulled and indexed lazily,
-one at a time, only when their subtree is first entered, and the index persists across remounts, so
-an unread shard among thousands costs only the initial listing. `TIER_KEYS`
-(`src/terrace/tier/spec.py:28`) carries no `sharded` key today, so this needs spec surface on top of
-whatever [`issues/archive-spec-plumbing.md`](archive-spec-plumbing.md) adds.
+one at a time, only when their subtree is first entered, and the index persists across remounts, so an
+unread shard among thousands costs only the initial listing. `TIER_KEYS`
+(`src/terrace/tier/spec.py:29-30`) admits `sharded` only to refuse it, naming this seed (R2 of
+[`spec/archive-spec-plumbing/`](../spec/archive-spec-plumbing/GOAL.md)); this needs the spec surface
+that accepts it.
 
 The owner's cascade and `PLAN.md`'s design agree on the shape and differ in one step. `PLAN.md`
 (`PLAN.md:154-155`) pulls and indexes a shard together, when its subtree is first entered; the
@@ -71,11 +72,12 @@ recorded decision.** Under the plan-drift rule (`AGENTS.md` § *Project*, the `P
 document map) the cycle that promotes this seed reconciles `PLAN.md` first — the § *Technology
 decisions* row, § *Phase outline* and the example's comment — with the maintainer, before any code.
 
-It also depends on machinery that does not exist yet: an archive tier is unreachable from a spec file
-([`issues/archive-spec-plumbing.md`](archive-spec-plumbing.md)), archive mutations are outside the
-intent journal and any tier-wide lock
-([`issues/archive-journaling-and-locking.md`](archive-journaling-and-locking.md)), and nothing
-batches finalization ([`issues/archive-finalization-integration.md`](archive-finalization-integration.md)).
+It also depends on machinery that does not exist yet, and on one piece that now does: an archive tier
+is reachable from a spec file, read-only, since
+[`spec/archive-spec-plumbing/`](../spec/archive-spec-plumbing/GOAL.md) landed on 2026-12-17; archive
+mutations are outside the intent journal and any tier-wide lock
+([`issues/archive-journaling-and-locking.md`](archive-journaling-and-locking.md)); and nothing batches
+finalization ([`issues/archive-finalization-integration.md`](archive-finalization-integration.md)).
 Sharding extends all three. Pre-existing on `main`; nothing here was introduced by a cycle.
 
 ## Outcome / vision

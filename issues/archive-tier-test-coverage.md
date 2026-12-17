@@ -40,7 +40,7 @@ reconstructs the same tree a per-file sequence would. Each of those is a place a
 ## Why it was deferred
 
 Last of four archive cycles by construction: nothing here can be written until
-[`archive-spec-plumbing.md`](archive-spec-plumbing.md),
+[`spec/archive-spec-plumbing/`](../spec/archive-spec-plumbing/GOAL.md) (landed 2026-12-17),
 [`archive-journaling-and-locking.md`](archive-journaling-and-locking.md) and
 [`archive-finalization-integration.md`](archive-finalization-integration.md) land, because until then
 no test can build the stack the tests are about.

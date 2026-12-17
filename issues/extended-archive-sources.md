@@ -34,13 +34,13 @@ synthetic subtree instead of refusing the mount.
 ## Why it was deferred
 
 Not deferred by the audit: scheduled post-v0.1.0 by design, in `PLAN.md` § *Technology decisions* and
-§ *Phase outline*. It also depends on machinery that does not exist yet — an archive tier is
-unreachable from a spec file at all today
-([`issues/archive-spec-plumbing.md`](archive-spec-plumbing.md)), nothing batches finalization
+§ *Phase outline*. It also depends on machinery that does not exist yet — nothing batches finalization
 ([`issues/archive-finalization-integration.md`](archive-finalization-integration.md)), and archive
 mutations are outside the intent journal and outside any tier-wide lock
-([`issues/archive-journaling-and-locking.md`](archive-journaling-and-locking.md)). Everything here
-extends those three.
+([`issues/archive-journaling-and-locking.md`](archive-journaling-and-locking.md)) — and on one piece
+that now does: an archive tier is reachable from a spec file, read-only, since
+[`spec/archive-spec-plumbing/`](../spec/archive-spec-plumbing/GOAL.md) landed on 2026-12-17.
+Everything here extends those three.
 
 The whole-blob memory shape of archive I/O, recorded in
 [`issues/sharded-archive-sources.md`](sharded-archive-sources.md), constrains an SFTP backing as much
@@ -74,8 +74,8 @@ these can only be observed against a real remote endpoint or MinIO, and CI runs 
   and the shard-identity question) and [`issues/transfer-priority-lane.md`](transfer-priority-lane.md)
   (with the lane-count question). What stays here is SFTP/Globus and synthetic-subtree wrapping. R1 is
   unchanged; R2 is new, drafted from `PLAN.md` § *Future work*.
-- Related: [`issues/archive-spec-plumbing.md`](archive-spec-plumbing.md) adds the `location` spec
-  surface this extends with new backing types;
+- Related: [`spec/archive-spec-plumbing/`](../spec/archive-spec-plumbing/GOAL.md) added the `location`
+  spec surface this extends with new backing types;
   [`issues/archive-finalization-integration.md`](archive-finalization-integration.md) builds the
   batching machinery per-shard reconstruction plugs into;
   [`issues/archive-journaling-and-locking.md`](archive-journaling-and-locking.md) adds the tier-wide

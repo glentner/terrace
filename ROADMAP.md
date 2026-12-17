@@ -37,11 +37,11 @@ gated it; what is still open is in the next section.
 **The order was amended on 2026-12-16**, after an assessment of the whole tree at `184115f` and the
 maintainer's ruling of the same date. Since the re-triage nothing has run on a real mount, and four
 big cycles in high-blast-radius code stand between the tree and a bundle that is rebuilt on a delay.
-The maintainer's statement of 2026-11-27 puts real-cluster testing next. So a short section now
-leads: the small cycles a first mount on a cluster trips over, ending in a dataset read through a
-mount in a batch job. The cycle in flight lands first, and the rest of the bundle loop follows that
-section in the order it had. The same ruling settled two design questions the assessment raised,
-recorded as Rulings K and L in `PLAN.md` § *Settled rulings*.
+The maintainer's statement of 2026-11-27 puts real-cluster testing next. So a short section now leads:
+the small cycles a first mount on a cluster trips over, ending in a dataset read through a mount in a
+batch job. The cycle then in flight, `archive-spec-plumbing`, landed on 2026-12-17, and the rest of
+the bundle loop follows that section in the order it had. The same ruling settled two design questions
+the assessment raised, recorded as Rulings K and L in `PLAN.md` § *Settled rulings*.
 
 Unremediated security findings are indexed separately in `.security/ROADMAP.md`, which is gitignored.
 See [`AGENTS.md`](AGENTS.md) for why.
@@ -75,9 +75,9 @@ that are never reused; and the namespace rebuild, with the two parked cycles fol
     maintainer's ruling of 2026-11-15 the change to it does not wait for the check.
 - **What follows the loop.** The lifecycle around it or the mount a researcher uses. Decided when the
   loop's section closes.
-  - 2026-12-16: ruled in part. Four entries of the mount section, and one the cycle in flight files,
-    go ahead of the rest of the loop (§ *A first mount on a cluster*). What follows the loop once it
-    closes is still decided then.
+  - 2026-12-16: ruled in part. Four entries of the mount section, and one the archive cycle then in
+    flight filed, go ahead of the rest of the loop (§ *A first mount on a cluster*). What follows the
+    loop once it closes is still decided then.
 - **Retiring two held seeds.** `replay-cost-at-scale` and `replay-defensive-branch-coverage` describe a
   function the rebuild deletes. Retiring them waits for the rebuild to land and for the maintainer's
   confirmation.
@@ -91,10 +91,9 @@ after a kill. That needs no write-back, and it tests FUSE, the runtime, the tier
 scheduler's kill before the write-back half of the loop is built on them. Every command on a cluster
 is the maintainer's to run or to approve.
 
-The cycle in flight, `archive-spec-plumbing`, lands before any of these; its entry leads the next
-section. It files the seed `source-directory-mode`, whose entry joins this section when that cycle
-lands: until it is fixed, a nested file of an object-store source cannot be opened by a user who is
-not root (measured on 2026-12-16).
+`archive-spec-plumbing` landed on 2026-12-17. It filed the seed `source-directory-mode`, whose entry
+joins this section: until it is fixed, a nested file of an object-store source cannot be opened by a
+user who is not root (measured on 2026-12-16).
 
 ### A refused mount leaves the overlay marked `mounted`
 
@@ -166,24 +165,6 @@ the bundles. What is on scratch is durable, so a job that halts can recover. A b
 put back to its source on its own delay or under pressure on scratch. A signal commits what has
 changed to the durable tier and releases the node; a commit from a login node then rebuilds the
 bundles that changed and leaves the staged ones in place for the next mount.
-
-### Make archive tiers reachable from a spec file
-
-**Seed:** [`issues/archive-spec-plumbing.md`](issues/archive-spec-plumbing.md) · `feature` · appetite big
-
-`ArchiveTier` is adapter-complete and covered by 36 unit tests, and no user can configure it: the
-spec parser admits only `posix` and `s3`, and the archive keys `location`, `staging` and `sync` are
-rejected as unknown, so the three worked examples in `PLAN.md` all fail at parse time. `LocationSpec`
-and `inner_location()` are implemented and reachable only from tests, and the engine's tier
-construction has no archive branch. A shipped-but-unreachable adapter is worse than an unwritten one
-because it reads as done. The loop's first stage: the read side alone — admit the types and keys,
-construct the tier, index, read — turns the scenario's read stage green, and shaping may split the
-cycle there.
-
-2026-11-16 (`spec/plan-the-bundle-loop/`): Decision 1 retires `staging`. A staged bundle lives in the
-durable tier below the source, counted by its limits, and a spec that carries the key is refused;
-Decision 7's rule, one shared stage tier over a bundle source, is refused here too. The seed's note of
-this date says which draft criteria change.
 
 ### A write through a handle on a stage is lost once a faster tier commits over its file
 
@@ -565,16 +546,17 @@ The mount that starts and the read-only mode moved to § *A first mount on a clu
 
 **Seed:** [`issues/ci-integration-lane.md`](issues/ci-integration-lane.md) · `ci` · appetite big
 
-Ten tests — the entire drain, detach, force-umount, xattr and metadata-propagation surface, plus the
-only real-S3 round trip — execute on no automated machine. CI has no integration job and nothing
-starts MinIO. Worse, the obvious gate is a trap: `uv run pytest -m integration` exits 0 when every
-test skipped, so a criterion verified that way proves nothing. Moved ahead of the mount-level fixes
-below because each of them is a behaviour only a real mount shows: the daemonized branch has no test
-at all, and a read-only mount is defined by what the kernel is told. The orphan fix (landed
-2026-11-06), the handle-less truncate fix and the owner of created entries (landed 2026-11-27, its
-real-mount check not run) owe mount-level cases this lane makes run. The bundle loop's scenario runs its MinIO and mounted halves
-here. Needs a Linux runner with `/dev/fuse` and a MinIO service container, and a decision about
-whether the lane blocks a landing or reports.
+Eleven tests — the entire drain, detach, force-umount, xattr and metadata-propagation surface, a mount
+over a ZIP source, and the only real-S3 round trip — execute on no automated machine. CI has no
+integration job and nothing starts MinIO. Worse, the obvious gate is a trap: `uv run pytest -m
+integration` exits 0 when every test skipped, so a criterion verified that way proves nothing. Moved
+ahead of the mount-level fixes below because each of them is a behaviour only a real mount shows: the
+daemonized branch has no test at all, and a read-only mount is defined by what the kernel is told. The
+orphan fix (landed 2026-11-06), the handle-less truncate fix and the owner of created entries (landed
+2026-11-27, its real-mount check not run) and archive sources (landed 2026-12-17, their mount listing
+ungraded) owe mount-level cases this lane makes run. The bundle loop's scenario runs its MinIO and
+mounted halves here. Needs a Linux runner with `/dev/fuse` and a MinIO service container, and a
+decision about whether the lane blocks a landing or reports.
 
 ### Symlinks can be read through the mount and never made
 
@@ -612,7 +594,7 @@ adapter (2026-11-28). Small, and independent of the order above.
 An entry adopted from a source that reports no owner is recorded as root's, an S3 directory dates
 from 1970, and `getattr` reports no blocks, so `du` says zero for every tree on the mount. Measured
 on 2026-12-16 over the S3 adapter. Nothing is at risk but what the first tools a researcher runs
-will show. The directory mode on the same line belongs to a seed the archive cycle files.
+will show. The directory mode on the same line is `source-directory-mode`'s.
 
 ### An empty or relative `XDG_*_HOME` is used as written
 

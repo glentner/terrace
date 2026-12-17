@@ -98,11 +98,12 @@ commit boundary, not a wall-clock time.
 
 ## Notes
 
-- Third of four archive cycles. Requires [`archive-spec-plumbing.md`](archive-spec-plumbing.md) —
-  nothing can construct an archive tier until it lands — and requires
-  [`archive-journaling-and-locking.md`](archive-journaling-and-locking.md), because one intent
-  bracket around one large re-pack is the point, and batching on top of an unjournaled, unlocked
-  re-pack widens the crash window rather than narrowing it.
+- Third of four archive cycles. It needed
+  [`spec/archive-spec-plumbing/`](../spec/archive-spec-plumbing/GOAL.md), which landed on 2026-12-17
+  and makes an archive tier constructible from a spec file, read-only, and it requires
+  [`archive-journaling-and-locking.md`](archive-journaling-and-locking.md), because one intent bracket
+  around one large re-pack is the point, and batching on top of an unjournaled, unlocked re-pack
+  widens the crash window rather than narrowing it.
   [`archive-tier-test-coverage.md`](archive-tier-test-coverage.md) follows and proves it.
 - [`offline-commit-command.md`](offline-commit-command.md) carries "batched archive finalization" as
   one of its own bullets; whichever lands second inherits the other's contract.

@@ -152,21 +152,28 @@ Draft R-IDs, to be firmed up at promotion.
   scope; its engine-level regressions, which do place the rename inside the call, are in
   `tests/engine/test_replay.py`, and the same race under unordered real threads is
   [`issues/freethreaded-concurrency-stress.md`](freethreaded-concurrency-stress.md)'s.
+- **R11** *(added 2026-12-17, retiring `archive-spec-plumbing`)* — Where the FUSE half runs, the lane
+  shall run `tests/fuse/test_integration.py::test_zip_source_mount_readdir_lists_top_level_members`, a
+  mount over a ZIP source built from a spec file, whose root lists the archive's top-level members,
+  and shall count it in the pass count. It is that cycle's R10, which its review records as ungraded:
+  no host it ran on had Linux and `/dev/fuse`. The engine-level cases, a listing and every member read
+  for each archive type, are in `tests/engine/test_archive_source.py`.
 
 ## Notes
 
 - Related: `spec/deferred-rename-source-orphan/` (landed; its mount-level case is R7 here),
   `spec/source-path-truncate-and-stat/` (landed; its mount-level case is R8 here),
   `spec/source-served-open-race/` (landed; its mount-level case is R9 here),
-  `spec/truncate-recording-after-ancestor-rename/` (landed; its mount-level case is R10 here) and
+  `spec/truncate-recording-after-ancestor-rename/` (landed; its mount-level case is R10 here),
+  `spec/archive-spec-plumbing/` (landed; its mount-level case is R11 here) and
   `issues/shutdown-rescue-gaps.md` (its defect lives in the surface this lane covers, and it owes the
-  case its own tests do not yet contain);
-  `issues/archive-tier-test-coverage.md` and `issues/crash-fault-injection-suite.md` (both add tests
-  that need a machine to run on); `issues/daemonized-mount-first-run.md` (the daemonized branch has no
-  test anywhere, and a test for it likely needs a real mount). `PLAN.md` § *Testing strategy*, whose
-  FUSE-integration bullet marks this lane unbuilt since the redraw (`spec/plan-the-bundle-loop/`); this
-  cycle updates that sentence in its own diff, per the same-commit rule. `AGENTS.md`
-  § *Verification*; `AGENTS.md` § *Invariants* § *Conventions*.
+  case its own tests do not yet contain); `issues/archive-tier-test-coverage.md` and
+  `issues/crash-fault-injection-suite.md` (both add tests that need a machine to run on);
+  `issues/daemonized-mount-first-run.md` (the daemonized branch has no test anywhere, and a test for
+  it likely needs a real mount). `PLAN.md` § *Testing strategy*, whose FUSE-integration bullet marks
+  this lane unbuilt since the redraw (`spec/plan-the-bundle-loop/`); this cycle updates that sentence
+  in its own diff, per the same-commit rule. `AGENTS.md` § *Verification*; `AGENTS.md` § *Invariants*
+  § *Conventions*.
 - Open — **blocking or reporting.** A blocking lane is the only kind that prevents the regression it
   exists to catch, and it is also the one that stops all work when a MinIO image tag moves or a runner
   image drops `/dev/fuse`. A reporting lane never blocks a merge and is therefore ignorable, which is
@@ -201,5 +208,10 @@ Draft R-IDs, to be firmed up at promotion.
   `Host` header and the body as sent, and moto checks neither. Until the archive tier is reachable
   from a spec, all nine are expected failures there too, so its pass count is zero and its gate
   counts nine expected failures.
+- 2026-12-17 (`spec/archive-spec-plumbing/`, landed): archive sources are reachable from a spec file
+  now, read-only, and stages 1 (reach) and 2 (read) pass in the unit lane with no marker. The MinIO
+  variant takes the same stages, so its gate counts two passes and seven expected failures; it has
+  still not run against MinIO. `tests/fuse/test_integration.py` holds eight tests now, the eighth
+  being R11's.
 - Found by: the invariant audit run during the software-factory port (2026-08-22), verification-substrate
   brief.

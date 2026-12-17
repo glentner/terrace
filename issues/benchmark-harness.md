@@ -92,10 +92,11 @@ Draft R-IDs, to be firmed up at promotion. See the KB's EARS notes.
   and is the only consumer; [`issues/ci-integration-lane.md`](ci-integration-lane.md) provides the
   only automated machine that could ever run a mounted benchmark;
   [`issues/freethreaded-concurrency-stress.md`](freethreaded-concurrency-stress.md) needs the same
-  mixed-workload driver and should share it; [`issues/archive-spec-plumbing.md`](archive-spec-plumbing.md)
-  and [`issues/archive-finalization-integration.md`](archive-finalization-integration.md) decide
-  whether an archive stack is benchmarkable at all. Root `PLAN.md` → § *Risks and mitigations*,
-  § *Technology decisions* → staging granularity (`bypass_size`, the other path worth measuring).
+  mixed-workload driver and should share it;
+  [`spec/archive-spec-plumbing/`](../spec/archive-spec-plumbing/GOAL.md) and
+  [`issues/archive-finalization-integration.md`](archive-finalization-integration.md) decide whether
+  an archive stack is benchmarkable at all. Root `PLAN.md` → § *Risks and mitigations*, § *Technology
+  decisions* → staging granularity (`bypass_size`, the other path worth measuring).
 - Open question — **real mount or engine API.** A mounted benchmark is the honest one and is
   Linux-only, which excludes the maintainer's macOS development loop and every CI job that exists
   today. An engine-API benchmark is portable and omits the FUSE round trip, which is most of the

@@ -92,10 +92,11 @@ backing archive changes out from under us … a fresh instance loads from the ca
 Found by the invariant audit run while porting the software factory (2026-08-22), which was a
 harness change and not the place to rework adapter atomicity.
 
-Whether this counts as a **live defect** depends on one fact: nothing in `src/` constructs an
-`ArchiveTier` today, because the spec parser rejects archive tiers
-([`archive-spec-plumbing.md`](archive-spec-plumbing.md)). So no user is losing data right now. It
-becomes live the moment archives are reachable, which is the very next cycle — and the invariant it
+Whether this counts as a **live defect** depends on one fact: no engine call reaches a re-pack. Until
+[`spec/archive-spec-plumbing/`](../spec/archive-spec-plumbing/GOAL.md) landed on 2026-12-17 nothing in
+`src/` constructed an `ArchiveTier`; since then an archive source is reachable from a spec file, and
+every mutating engine call over it fails `EROFS`. So no user is losing data right now. It becomes live
+the moment a write reaches an archive source, which is this seed's own cycle — and the invariant it
 violates is one of the two `PLAN.md` calls sacred, so it is recorded as a violation rather than as a
 gap.
 
@@ -141,12 +142,12 @@ Draft R-IDs, to be firmed up at promotion.
 
 ## Notes
 
-- Second of four archive cycles. It can technically land before
-  [`archive-spec-plumbing.md`](archive-spec-plumbing.md), since the adapter is testable in isolation,
-  but R4 and R6 are cheaper to observe once an archive stack can be built from a spec. It must land
-  **before** [`archive-finalization-integration.md`](archive-finalization-integration.md): that cycle
-  adds the drain and commit callers to exactly these paths, and batching re-packs on top of an
-  unjournaled, unlocked re-pack widens the crash window instead of closing it.
+- Second of four archive cycles. The first,
+  [`spec/archive-spec-plumbing/`](../spec/archive-spec-plumbing/GOAL.md), landed on 2026-12-17, so R4
+  and R6 can be observed on an archive stack built from a spec. It must land **before**
+  [`archive-finalization-integration.md`](archive-finalization-integration.md): that cycle adds the
+  drain and commit callers to exactly these paths, and batching re-packs on top of an unjournaled,
+  unlocked re-pack widens the crash window instead of closing it.
 - [`audit-command.md`](audit-command.md) is the consumer. `journal.pending()` has no consumer today,
   so an intent row this cycle writes is recovered by nobody until the audit exists. That is not a
   reason to defer the bracket — the row is the evidence, and recovery can follow — but the two

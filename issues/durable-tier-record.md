@@ -25,11 +25,11 @@ without the database. It is written by rename into place when the durable tier i
 for that bundle (a push into the tier, a soft unmount, before a rebuild), not on every change, so it
 may be behind the database and is never ahead of it by more than the change being recorded.
 
-The tree has neither file. `ArchiveTier` indexes every member into the state database
-(`archive_index` in `src/terrace/state/schema.sql:135`, full metadata in the catalog), and nothing on
-any tier records an index, a removal or a rename. The staged `.tar` itself sits at a `staging` path
-outside every tier (`src/terrace/tier/archive.py:236-241`), which `issues/archive-spec-plumbing.md`
-moves into the durable tier by Decision 1.
+The tree has neither file. `ArchiveTier` indexes every member into the state database (`archive_index`
+in `src/terrace/state/schema.sql:135`, full metadata in the catalog), and nothing on any tier records
+an index, a removal or a rename. The staged `.tar` itself sat at a `staging` path outside every tier
+until `spec/archive-spec-plumbing/` moved it into the durable tier's root by Decision 1 (landed
+2026-12-17).
 
 The plan cycle measured the decision on the local loop's helper
 (`spec/plan-the-bundle-loop/prototype/RECORD.md`, `research/02-bundle-rebuild-prototype.md`): with

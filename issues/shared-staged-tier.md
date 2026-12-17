@@ -42,9 +42,11 @@ stranded lock blocks no one.
   (`src/terrace/state/lifecycle.py:197-198`) and is refused at start;
 - a bundle's member index lives in the overlay's own database (`archive_index`,
   `src/terrace/state/schema.sql:135-145`), so a second mount would scan every bundle again;
-- a tier's limits and its eviction assume one owner;
-- a bundle's working copy sits at a path of its own outside every tier
-  ([`issues/archive-spec-plumbing.md`](archive-spec-plumbing.md)).
+- a tier's limits and its eviction assume one owner.
+
+A bundle's working copy sat at a path of its own outside every tier until
+[`spec/archive-spec-plumbing/`](../spec/archive-spec-plumbing/GOAL.md) put it in the durable tier's
+root (landed 2026-12-17).
 
 ## Why it was deferred
 

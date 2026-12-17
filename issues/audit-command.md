@@ -154,7 +154,7 @@ Draft R-IDs, to be firmed up at promotion.
   `issues/offline-commit-command.md` is directly downstream — commit auto-audits after a crash and
   reuses the offline construction path this cycle introduces. `issues/control-channel-and-status.md`
   reuses that same path for offline `status`. `issues/crash-fault-injection-suite.md` is the proof
-  obligation: its convergence assertion *is* audit + remount. `issues/archive-spec-plumbing.md` and
+  obligation: its convergence assertion *is* audit + remount. `spec/archive-spec-plumbing/` and
   `issues/archive-finalization-integration.md` change what a tier walk means once an archive tier can
   be constructed, so shaping should decide whether the audit covers archive sources in this cycle or
   in a follow-up. The rename to Terrace (`spec/rename-to-terrace/`, landed 2026-11-12) moved

@@ -220,11 +220,11 @@ the KB's EARS notes).
   existing row. **Work that moves here:** Decision 7 names the tier a soft unmount commits to, the
   durable tier: the first tier whose `scope` is `shared`, counting up from the fastest. Over a bundle
   source a stack has exactly one shared stage tier, directly below the source, so the rescue's target
-  and the tier that holds the staged bundles are one tier; refusing a spec that breaks that is
-  `issues/archive-spec-plumbing.md`'s. A soft unmount also writes each changed staged bundle's bundle
-  record (Decision 4, `issues/durable-tier-record.md`). Two questions stay here, as the root `PLAN.md`
-  says: how a rescue that its budget cuts short is recorded, and how the daemon tells `--detach` from a
-  scheduler's SIGTERM.
+  and the tier that holds the staged bundles are one tier; refusing a spec that breaks that landed
+  with `spec/archive-spec-plumbing/` (R4). A soft unmount also writes each changed staged bundle's
+  bundle record (Decision 4, `issues/durable-tier-record.md`). Two questions stay here, as the root
+  `PLAN.md` says: how a rescue that its budget cuts short is recorded, and how the daemon tells
+  `--detach` from a scheduler's SIGTERM.
 - 2026-12-16 (whole-tree assessment at `184115f`): three additions, each reproduced on tmpdir tiers with
   Python 3.15.2 on macOS, the first two through `Mount` with its injected runner and breaker and the
   third through the engine API.
