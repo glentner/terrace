@@ -52,6 +52,8 @@ SYNTHETIC: Final[int] = -1                       # offset sentinel: a directory 
 ZIP_EPOCH: Final[int] = 315532800                # 1980-01-01 UTC — ZIP cannot represent timestamps before this
 DIR_MODE: Final[int] = 0o755                     # a directory the archive gives no mode for: searchable, so its
                                                  # members can be promoted below it
+SPECIAL: Final[frozenset] = frozenset({stat.S_IFIFO, stat.S_IFCHR, stat.S_IFBLK, stat.S_IFSOCK})
+                                                 # file types an archive may record and v1 does not serve
 
 
 @runtime_checkable
@@ -380,7 +382,8 @@ class ArchiveTier:
     def _scan_zip(self, handle: BinaryIO) -> list[ArchiveMember]:
         """
         Index a ZIP from its central directory (offset is each member's local-header offset). A later member
-        of a name supersedes an earlier one, as `zipfile` reads it by name.
+        of a name supersedes an earlier one, as `zipfile` reads it by name. An entry whose unix mode records a
+        FIFO, a device or a socket is skipped, as the TAR scan skips its special members.
         """
         members: dict[str, ArchiveMember] = {}
         with zipfile.ZipFile(handle) as archive:
@@ -395,6 +398,8 @@ class ArchiveTier:
                 elif unix_mode and stat.S_ISLNK(unix_mode):
                     kind, size, mode = 'symlink', info.file_size, stat.S_IMODE(unix_mode)
                     extra['target'] = archive.read(info).decode('utf-8', 'surrogateescape')
+                elif stat.S_IFMT(unix_mode) in SPECIAL:
+                    continue                     # devices, fifos, sockets: special files are out of scope for v1
                 else:
                     kind, size = 'file', info.file_size
                     mode = stat.S_IMODE(unix_mode) if unix_mode else None

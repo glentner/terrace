@@ -5,6 +5,8 @@
 The remediation checkers for review cycle 2 of archive-spec-plumbing, by checker id:
 
     C2-G1  review cycle 2, G1: first source lookups racing the index build wait for one build and see it whole
+    C2-G2  review cycle 2, G2: a ZIP entry whose unix mode records a FIFO, a device or a socket is not served
+    C2-G3  review cycle 2, G3: a TAR FIFO or device member is not served, for tar and tar.gz
 
 Modes:
 
@@ -42,9 +44,17 @@ FORMATS = ('zip', 'tar', 'tar.gz')
 G1 = [f'test_first_lookups_racing_the_index_build_list_their_members[{fmt}-{cache}]'
       for fmt in FORMATS for cache in ('cached', 'scanned')]
 
+ZIP_KINDS = ('fifo', 'chardev', 'blockdev', 'socket')
+TAR_KINDS = ('fifo', 'chardev', 'blockdev')
+G2 = [f'test_special_member_is_neither_listed_nor_found[zip-{kind}]' for kind in ZIP_KINDS]
+G3 = [f'test_special_member_is_neither_listed_nor_found[{fmt}-{kind}]'
+      for fmt in ('tar', 'tar.gz') for kind in TAR_KINDS]
+
 # Every row the checkers add, by checker id: module -> test ids.
 ROWS: Dict[str, Dict[str, List[str]]] = {
     'C2-G1': {SOURCE: G1},
+    'C2-G2': {SOURCE: G2},
+    'C2-G3': {SOURCE: G3},
 }
 
 # mutant -> (checker id, the rows that must each fail under it). Mutants live in review2_mutants.py.
@@ -54,6 +64,19 @@ GUARDS: Dict[str, Tuple[str, Dict[str, List[str]]]] = {
     'build-in-place': ('C2-G1', {SOURCE: G1}),
     'lock-dropped': ('C2-G1', {SOURCE: G1}),
     'recheck-dropped': ('C2-G1', {SOURCE: G1}),
+    **{f'zip-{kind}-admitted': ('C2-G2', {SOURCE: [f'test_special_member_is_neither_listed_nor_found[zip-{kind}]']})
+       for kind in ZIP_KINDS},
+    **{f'tar-{kind}-admitted': ('C2-G3', {SOURCE: [f'test_special_member_is_neither_listed_nor_found[{fmt}-{kind}]'
+                                                   for fmt in ('tar', 'tar.gz')]})
+       for kind in TAR_KINDS},
+    'tar-special-admitted': ('C2-G3', {SOURCE: G3}),
+}
+
+# Each mutant runs the whole module, so every archive type's rows run under it; these must still pass, since a
+# ZIP mutant cannot reach a TAR scan and the reverse. A failure here means a mutant reached past its own decision.
+UNAFFECTED: Dict[str, List[str]] = {
+    name: [row for row in G2 + G3 if row not in guarded[SOURCE]]
+    for name, (checker, guarded) in GUARDS.items() if checker in ('C2-G2', 'C2-G3')
 }
 
 # Mutants whose change no input can observe, with the reason; planted, they must survive their modules.
@@ -141,9 +164,13 @@ def mutants() -> None:
             fail(f'{checker} mutant {name} survived: {len(survivors)} guarding row(s) passed: {survivors[:6]}')
         if absent:
             fail(f'{checker} mutant {name}: guarding rows did not run: {absent[:6]}')
+        spilled = [row for row in UNAFFECTED.get(name, []) if outcomes.get((SOURCE, row)) != 'passed']
+        if spilled:
+            fail(f'{checker} mutant {name} failed rows outside its own decision: {spilled[:6]}')
         if not survivors and not absent:
             note(f'{checker} mutant {name}: killed by all {sum(len(names) for names in guarded.values())} '
-                 f'guarding rows')
+                 f'guarding rows' + (f'; {len(UNAFFECTED[name])} other special-member rows pass'
+                                     if name in UNAFFECTED else ''))
     for name, (checker, reason, modules) in EQUIVALENT.items():
         outcomes, seen = plant(name, modules)
         if f'{name} planted' not in seen or f'{name} fired' not in seen:

@@ -487,6 +487,58 @@ def test_failed_bundle_pull_resolves_its_intent(tmp_path: Path, stopped: list) -
     assert engine.registry.usage('scratch') == TierUsage(bytes=0, files=0)
 
 
+# -- special members: FIFOs, devices and sockets ------------------------------------------------------------------
+
+ZIP_SPECIAL = {'fifo': 0o010644, 'chardev': 0o020644, 'blockdev': 0o060644, 'socket': 0o140644}
+TAR_SPECIAL = {'fifo': tarfile.FIFOTYPE, 'chardev': tarfile.CHRTYPE, 'blockdev': tarfile.BLKTYPE}
+
+
+def build_special(directory: Path, fmt: str, kind: str) -> Path:
+    """
+    One special member, `kind`, beside `regular.txt`. In a ZIP the type is the entry's unix mode, the special entry
+    holds bytes, and `modeless.txt` carries no unix mode at all; a TAR has no socket type.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f'special.{fmt}'
+    if fmt == 'zip':
+        with zipfile.ZipFile(path, mode='w') as archive:
+            for name, mode, data in ((kind, ZIP_SPECIAL[kind], b'not a regular file'),
+                                     ('regular.txt', stat.S_IFREG | 0o644, b'regular'),
+                                     ('modeless.txt', None, b'modeless')):
+                info = zipfile.ZipInfo(name, date_time=ZIP_DATE)
+                info.external_attr = 0 if mode is None else mode << 16
+                archive.writestr(info, data)
+        return path
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode='w') as archive:
+        info = tarfile.TarInfo(kind)
+        info.type, info.mode, info.mtime = TAR_SPECIAL[kind], 0o644, 111.0
+        archive.addfile(info)
+        info = tarfile.TarInfo('regular.txt')
+        info.size, info.mode, info.mtime = len(b'regular'), 0o644, 111.0
+        archive.addfile(info, io.BytesIO(b'regular'))
+    content = buffer.getvalue()
+    path.write_bytes(gzip.compress(content, mtime=0) if fmt == 'tar.gz' else content)
+    return path
+
+
+@mark.parametrize(('fmt', 'kind'), [('zip', kind) for kind in ZIP_SPECIAL]
+                  + [(fmt, kind) for fmt in ('tar', 'tar.gz') for kind in TAR_SPECIAL])
+def test_special_member_is_neither_listed_nor_found(tmp_path: Path, stopped: list, fmt: str, kind: str) -> None:
+    """
+    A FIFO, a device or a socket the archive records is not served: the listing leaves it out and a lookup of
+    its name fails ENOENT. The regular member beside it, and in a ZIP an entry with no unix mode, stay files.
+    """
+    archive = build_special(tmp_path / 'data', fmt, kind)
+    engine = started(archive_spec(tmp_path, archive, fmt), stopped)
+    files = {'/regular.txt': b'regular'} | ({'/modeless.txt': b'modeless'} if fmt == 'zip' else {})
+    assert {entry.path: entry.kind for entry in engine.readdir('/')} == {path: 'file' for path in files}
+    with raises(FileNotFoundError):
+        engine.getattr('/' + kind)
+    for path, content in files.items():
+        assert engine.getattr(path).kind == 'file'
+        assert read_all(engine, path) == content
+
 # -- first lookups that race the index build ----------------------------------------------------------------------
 
 class Pausing(list):

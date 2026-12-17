@@ -265,6 +265,15 @@ lines in one convention commit.
   directly ahead of `issues/archive-journaling-and-locking.md`. It records the ruling that through a
   mount mfusepy answers a stray `Exception` with `EINVAL` and logs its traceback, so the boundary
   corrects the errno and is not a crash fix.
+- **G2 and G3, one fix:** `_scan_zip` skips an entry whose unix mode's type is `S_IFIFO`, `S_IFCHR`,
+  `S_IFBLK` or `S_IFSOCK` (the module's `SPECIAL`), as `_scan_tar` skips its special members; a regular
+  mode and a mode-less entry stay files. Pinned through the engine API, listing and lookup, by
+  `test_special_member_is_neither_listed_nor_found[*]`: ZIP FIFO, character, block and socket modes, and
+  TAR FIFO, character and block members for tar and tar.gz, each beside a regular member (and in a ZIP an
+  entry with no mode). Eight mutants, each run over every type's rows and each killed by its own: one
+  per ZIP type admitted as a file (C2-G2), one per `isfifo`, `ischr` and `isblk` admitted in
+  `_scan_tar`, and review 2's M1, all three at once (C2-G3). The other types' rows pass under each, so no
+  mutant reaches past its decision. Review 2 showed M1 surviving at `8cf2ae1` (`.local/review2/mutant-M1.log`).
 
 ---
 
@@ -327,6 +336,8 @@ cleanly, and lists and reads every member through the engine API. Nothing parses
   `test_member_below_a_directory_without_owner_write_reads[zip-*|tar-*]`.
 - [x] *Review 2 (2026-12-17):* G1, the index lock, `ArchiveTier.index`, `reindex` and `_build_maps`;
   `test_first_lookups_racing_the_index_build_list_their_members[zip-*|tar-*]`.
+- [x] *Review 2 (2026-12-17):* G2, `_scan_zip` skips special entries; G2 and G3 for zip and tar,
+  `test_special_member_is_neither_listed_nor_found[zip-*|tar-*]`.
 - **Verify:** `tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p1`.
   - Every row above passes.
   - The unit lane has no failure, exactly the nine stage xfails, and at least 842 plus 17 passes.
@@ -399,7 +410,8 @@ members read at their offsets.
 - [x] *Review 1 (2026-12-16):* F1 and F2 for tar.gz; F3's `bundle_path` check and
   `test_unsafe_source_name_writes_no_bundle[*]`; S3, `test_failed_bundle_pull_resolves_its_intent`.
 - [x] *Review 2 (2026-12-17):* G1 for tar.gz,
-  `test_first_lookups_racing_the_index_build_list_their_members[tar.gz-*]`.
+  `test_first_lookups_racing_the_index_build_list_their_members[tar.gz-*]`; G3 for tar.gz,
+  `test_special_member_is_neither_listed_nor_found[tar.gz-*]`.
 - **Verify:** `tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p2`.
   - P1's and P2's rows all pass.
   - Nine stage xfails, and at least 842 plus 26 passes.

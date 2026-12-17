@@ -69,6 +69,9 @@ ARCHIVE = 'terrace.tier.archive'
 INDEX = f'{ARCHIVE}:ArchiveTier.index'
 BUILD = f'{ARCHIVE}:ArchiveTier._build_maps'
 CHILDREN = '        children: dict[str, list[str]] = {}\n'
+SCAN_ZIP = f'{ARCHIVE}:ArchiveTier._scan_zip'
+SCAN_TAR = f'{ARCHIVE}:ArchiveTier._scan_tar'
+IS_REG = '                elif info.isreg():\n'
 
 # name -> (function, anchor, replacement). The checker names each mutant's guarding rows.
 MUTANTS: Dict[str, Tuple[str, str, str]] = {
@@ -81,6 +84,15 @@ MUTANTS: Dict[str, Tuple[str, str, str]] = {
                        + '        for member in members:\n            by_path[member.member] = member\n'),
     'lock-dropped': (INDEX, '        with self._index_lock:\n', '        if True:\n'),
     'recheck-dropped': (INDEX, '            if self._maps is None:\n', '            if True:\n'),
+    # review cycle 2, G2: a ZIP entry whose unix mode records a special file is skipped, one mutant per type.
+    **{f'zip-{kind}-admitted': (SCAN_ZIP, 'stat.S_IFMT(unix_mode) in SPECIAL',
+                                f'stat.S_IFMT(unix_mode) in SPECIAL - {{stat.{bit}}}')
+       for kind, bit in (('fifo', 'S_IFIFO'), ('chardev', 'S_IFCHR'), ('blockdev', 'S_IFBLK'), ('socket', 'S_IFSOCK'))},
+    # review cycle 2, G3: a TAR special member is skipped, one mutant per predicate, and all three at once.
+    **{f'tar-{kind}-admitted': (SCAN_TAR, IS_REG, f'                elif info.isreg() or info.{predicate}():\n')
+       for kind, predicate in (('fifo', 'isfifo'), ('chardev', 'ischr'), ('blockdev', 'isblk'))},
+    'tar-special-admitted': (SCAN_TAR, IS_REG,
+                             '                elif info.isreg() or info.isfifo() or info.ischr() or info.isblk():\n'),
 }
 
 
