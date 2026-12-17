@@ -193,5 +193,17 @@ Draft R-IDs, to be firmed up at promotion.
   `put`s still each take the same member set from the index and re-pack, so the lost member above
   stands, and so does the lock this seed adds. That lock has to be taken outside the index lock:
   `_repack` ends in `reindex`.
+- 2026-12-17 (`spec/archive-spec-plumbing/`, review cycle 3): a re-pack can hand a concurrent reader
+  wrong bytes. With one thread `put`ting a member of a TAR source whose length alternates, so that the
+  next member's data offset moves, and four threads reading that next member at the tier, 3,543 of 6,151
+  reads returned bytes of the right length that were not the member's under 3.15, and 1,918 of 5,333
+  under 3.15t. The tree before the round that added the index lock measured the same. Listings stayed
+  right, and so did every read of a ZIP source. By the code, a reader that took the index before the
+  re-pack reads at the offset that index recorded, in the archive the re-pack has already put in place;
+  `reindex` publishes the new maps only after that. The index lock does not cover it, and no acceptance
+  criterion above names it. Engine calls cannot reach it while every mutating call over an archive
+  source fails `EROFS`; the cycle that lifts that refusal owns the property: a member read returns that
+  member's bytes from one archive, or fails. Measured by that cycle's third review
+  (`probe_reindex_readers_r3.py`, in its git-ignored evidence).
 - Found by: the invariant audit run during the software-factory port (2026-08-22) — the
   tier-invariants and state-invariants briefs.
