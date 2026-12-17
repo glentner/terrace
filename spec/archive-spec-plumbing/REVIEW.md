@@ -467,3 +467,311 @@ The maintainer ruled the three calls on 2026-12-17, as recommended above, with t
   function. A CONFIRMED finding in that diff goes back to the maintainer as a question.
 
 The human gate still holds. Publish needs the maintainer's sign-off recorded here after review 3.
+
+## Review cycle 3 — changes-requested (2026-12-17)
+
+- **Reviewed commit:** `cd7c78d379c33555429b20b72b53ef717d705f20`  ·  **Base:** `origin/main`  ·
+  **Graded tree:** `b5651534731f16177a9be19a7f5d9803abe69d22`, the head of remediation round R2.
+  - `cd7c78d` adds only the out-of-Scope note below, to `issues/archive-journaling-and-locking.md`.
+    It was committed before the verdict, so the pin covers it.
+- **Mode:** scoped, as the maintainer ruled on 2026-12-17 (§ *Sign-off on review cycle 2*). The cycle
+  ran in two parts:
+  - **(A)** each named finding of review 2 was verified with its probe;
+  - **(B)** a blind read of round R2's own diff for new defects: `2bf1afe`, `6653920`, `4eb5e08` and
+    `b565153`, on top of `0487ec4`.
+- **Reviewer:** a fresh subagent. It had no sight of `PLAN.md` (the root's included), `TECH.md`,
+  `research/`, anything else under `spec/`, or this file. The sequential fallback did not run.
+- **Contract:** no `GOAL.md` commit since review 2. The only one after the first build commit is
+  still `5a502cd`, the ruled F2 Clarification.
+- **Human gate:** triggered again. H1 cites `tier/archive.py` (`index`, and the new lock beside it)
+  and § Invariants itself. The cycle-1 and cycle-2 triggers still hold.
+
+Evidence is in the worktree's git-ignored `.local/review3/`:
+- the reviewer's probes and logs at its top level;
+- the orchestrator's gate run in `gates.log`;
+- the orchestrator's checks and the proposed diffs in `orch/`;
+- the reviewer's inputs in `inputs/`.
+
+### Verification run
+
+- **Spec-held gates, run by the orchestrator before the reviewer launched** (`gates.log`, at
+  `b565153`, clean tree). Every step exited 0.
+  - `uv sync` and `tools/lint.sh` pass: all five checks, SPDX on 91 files.
+  - `check_outcomes.py p5` gives `gate: p5 ok`:
+    - 110 of 110 named rows pass, and the four frozen mutants are killed;
+    - stages: 2 pass and 7 xfail against their pins;
+    - figures: 1015 unit, 20 integration, 545 engine, 57 files under `tests/`;
+    - 0 added lines carry a spec id;
+    - the lane runs 1008 passed and 7 xfailed (floor 946).
+    - The R10 test is collected and skips here.
+  - `check_outcomes.py ledger` gives `gate: ledger ok`.
+  - `remediation/review1.py all` gives `review1: all ok`: 45 rows pass, 35 listed mutants are killed,
+    and 2 are ruled equivalent.
+  - `remediation/review2.py all` gives `review2: all ok`:
+    - rows C2-G1 6 of 6, C2-G2 4 of 4, C2-G3 6 of 6;
+    - all 13 listed mutants are killed.
+  - `review2.py freethreaded`, with `REVIEW2_FREETHREADED_PYTHON` naming the 3.15t venv, reports the
+    GIL disabled and C2-G1 6 of 6.
+  - The profile's verify, `uv run pytest -n auto -m unit`, gives 1008 passed and 7 xfailed (1015,
+    as `AGENTS.md` states), with 0 skipped and 0 failed.
+  - These listed-mutant gates are evidence about their lists, not that the classes are closed.
+- **Run by the reviewer:**
+  - the same verify, with the same counts (`verify-unit.log`, `verify-lint.log`);
+  - on 3.15t (GIL disabled, checked before and after), the three engine archive test files (108
+    passed) and the racing and special-member rows 20 times (16 passed each time) (`verify-315t.log`).
+- **Probes:** each probe ran on an export of `0487ec4` and on one of HEAD, with the export's `src`
+  first on the path. `0487ec4`'s tree outside `spec/` is the tree review 2 graded.
+- **Unavailable:**
+  - The 3.15t venv has no obstore or moto, so `tests/tier/` and the full suite did not run there.
+  - R10 is ungraded: the host has no Linux `/dev/fuse`, and R10 is outside this round.
+- **After the seed note and this section:** `check_outcomes.py ledger` was run again on the tree with
+  `cd7c78d` committed and this section written, before the review commit:
+  `gate: ledger ok`, exit 0 (`orch/ledger-1.log`).
+
+### (A) The named findings of review 2
+
+| Finding | Verdict | Verified by | Evidence |
+|---|---|---|---|
+| G1 | **fixed** | reviewer | `probe_index_interleave_r3.py`, the same interleave as review 2's probe. Thread A is paused inside the real build, before it publishes. Only `_load_cache`'s list and two events are stand-ins, and no line of `src/` changes. It covers both first-lookup paths (`readdir`, and `getattr` through `_ensure`'s `source.stat`), for ZIP, TAR and TAR.GZ. **At `0487ec4`**, 9 of 15 runs fail under both 3.15 and 3.15t: each `readdir` B raises `AttributeError` (overlay.py:429 → :378 → archive.py:562). **At HEAD**, 30 of 30 pass on both builds: B waits at `archive.py:330`, both results are right, and the cache is read once. The stat path has no teeth at base, since `stat` reads only `_members`. Unforced, 16 threads × 25 trials per format (`probe_index_race_r3.py`): at base on 3.15t, 26 of 1,200 calls raise and the index loads 3 to 16 times per trial; at HEAD, 0 of 1,200 raise and it loads once, on both builds. Review 2 only reasoned about the free-threaded window; this is the first run of it. |
+| G2 | **fixed**, the class | reviewer | `probe_special_members_r3.py`. ZIP FIFO, char, block and socket; TAR and TAR.GZ FIFO, char and block, plus a hard link to each; each at the root and below a directory, by listing, `getattr` and `open`. At base, 6 of 10 rows pass (every ZIP special is listed as `file`). At HEAD, 10 of 10 pass: absent from listings, and `ENOENT` on lookup. Review 2's own probe lists only `/regular.txt` at HEAD. |
+| G3 | **fixed** | reviewer | M1 re-planted by context in a HEAD export (`mutant-M1-r3.applied.diff`). 6 failed, each an `AssertionError` in `test_special_member_is_neither_listed_nor_found` for `[tar\|tar.gz]-[fifo\|chardev\|blockdev]` (`mutant-M1-r3.log`). The control is M1 in a `0487ec4` export, where it survives (`mutant-M1-r3.base-control.log`). Per instance on 3.15 and 3.15t (`mutation_sweep_r3.py`), M1a–c and M2a–d are each killed by their own row. |
+| G4 | **fixed** | reviewer and orchestrator | `AGENTS.md:943` reads 91. `git ls-files` counts 91 (33 `src`, 57 `tests`, 1 `tools`), and `tools/lint.sh` prints 91 (`orch/g4-g5.log`). The reviewer measured the round's other figures too: 1015 unit, 1035 total, 20 integration, 545 engine, 57 test files, and "20 skipped, 1015 deselected". It found no stale figure left (`g4-counts.log`). |
+| G5 | **fixed** | **orchestrator** (the reviewer may not read `PLAN.md`) | `grep -n` at HEAD (`orch/g4-g5.log`). `engine/overlay.py:186` is the `_stage_bundle()` call. `tier/archive.py:635` is `def _repack`. `tier/spec.py:432` is the stack rule's message, inside `_validate_stack` (`:410`), which the row now names. |
+| G6 | **partly fixed** — carried as a finding below | reviewer | Review 2's `probe_bundle_deleted.py` gives the same cases A to C at base and HEAD; the round changed only the note. A new case D (`probe_bundle_deleted_r3.py`) shows the note's dividing line is wrong. |
+| Long lines | **fixed** | reviewer | All four named lines are now ≤ 120. The round adds 233 lines under `src/` and `tests/`, the longest 115 (`long-lines.log`). `archive.py:195` (125) is on `main` already, at `:175`. |
+
+### Requirement → evidence matrix
+
+Only the R-IDs this round touches. The rest stand as review 2 graded them.
+
+| R-ID | Verified how (reviewer unless noted) | Status |
+|------|--------------------------------------|--------|
+| R6 | The restart, refused-restart and bundle-recount rows pass. The racing test passes 6 of 6 on 3.15, and 20 × 16 on 3.15t. The G1 probes pass 30 of 30 on both builds, and the unforced races 1,200 of 1,200 on both. | ✅ |
+| R8 | `probe_special_members_r3`: 10 of 10 at HEAD (6 of 10 at base). The special rows pass, all 8 special-member mutants are killed, and loop stages 1 and 2 pass. | ✅ |
+| R11 | `AGENTS.md`'s figures are all measured correct (G4), and root `PLAN.md`'s anchors are right (G5, **orchestrator**). **H1**: § 10 lacks the new lock. **G6**: the seed note still contradicts two measured cases. | ❌ (H1, G6) |
+
+No R-ID is met by a committed `spec/` artifact. R11's `PLAN.md` part was the orchestrator's, because
+the reviewer was fenced from the root `PLAN.md` this cycle.
+
+**Unmapped changes**, none blocking:
+- the new seed `issues/engine-api-oserror-boundary.md` and its `ROADMAP.md` entry (the ruling's (b));
+- dated notes in five seeds;
+- re-anchored citations in `issues/source-directory-mode.md`, both correct.
+
+`issues/loop-helper-signal-windows.md`'s CI run id and commit can only be checked on GitHub, which the
+reviewer did not call.
+
+### Findings
+
+#### [HIGH/CONFIRMED] H1 — The new index lock is not in `AGENTS.md` § 10's lock order (second of class: F4)
+- **Where:** `src/terrace/tier/archive.py:283` (`_index_lock`) and `:330` (`index`), `:343`
+  (`reindex`), against `AGENTS.md:711-712`. The round changes nothing in § 10.
+- **What the code does:** `_index_lock` is held across I/O, so it is not a leaf: the archive scan, a
+  staged bundle's `_populate` (a whole tar.gz pull), the cache read, and `_persist`'s
+  `BEGIN IMMEDIATE`.
+- **Evidence:** `probe_index_lock_order_r3.py` on a HEAD export, 3.15t, GIL disabled
+  (`probe_index_lock_order_r3.head.315t.log`).
+  - On a promotion as the mount's first lookup, the lock is taken with the source mutex and the path
+    lock for `/a/one.txt` held (`index ← stat ← copy ← _serve ← open`).
+  - On `readdir('/')` over an empty cache, it is taken under the path lock for `/`, and
+    `BEGIN IMMEDIATE` runs with it held.
+  - The real order is path locks → source mutex → index lock → SQLite write lock. § 10 names "path
+    locks → source mutex → `_handles_mutex` → SQLite write lock → purge-watch mutex".
+- **Failure scenario:** the order holds today. The one source lookup made inside an open transaction
+  (`overlay.py:1388`) cannot run over an archive source while writes fail `EROFS`.
+  - But the rule "never take the index lock inside `db.transaction()`" lives only in a docstring.
+  - The rule that the coming re-pack lock is taken outside it lives only in a seed note
+    (`issues/archive-journaling-and-locking.md`).
+  - The cycle that lifts `EROFS` adds callers, and its plan and review walk § 10. They will find
+    neither rule there.
+- **Severity:** HIGH. This is stale text in a load-bearing § Invariants rule, which is drift that
+  degrades a gate (rubric → Severity).
+- **Second of class: F4.** Review 1's F4 was the operating manual missing what the diff added to gated
+  paths. H1 is the same class: a lock the round added under a gated function, missing from § 10. The
+  reviewer, which saw only G1–G6, graded it a new class. The orchestrator grades it the second
+  instance, so the foreman's gate stops for a ruling.
+- **Question for the maintainer:** should § 10 gain the index lock in this cycle, with its place
+  between the source mutex and the SQLite write lock and the rule that nothing takes it inside
+  `db.transaction()`? The exact text is under the routing below.
+
+#### [LOW/CONFIRMED] G6 (carried, partly fixed) — The restated seed note still misstates when a deleted bundle is pulled again
+- **Where:** `issues/eviction-one-hop.md:132-136`, the 2026-11-28 note as round R2 restated it.
+- **Evidence:** `probe_bundle_deleted.py` (`orig_probe_bundle_deleted.r3.log`) and
+  `probe_bundle_deleted_r3.py` (`probe_bundle_deleted_r3.log`). Both give the same results at base
+  and HEAD.
+  - **A**, deleted during a mount after the first read: the next read fails `FileNotFoundError`
+    naming the bundle, and the counter still counts it (10245 counted against 5 walked).
+  - **B**, deleted after a later start and before any lookup: pulled again by the first lookup and
+    counted once (10247 = 10247).
+  - **C**, deleted between mounts: counted twice (20480 against 10240).
+  - **D**, deleted after a first start returns and before any lookup: not pulled again. `read /c.txt`
+    fails `FileNotFoundError`, and the counter keeps 10240/1 against 0/0 walked.
+- **What the note gets wrong:** it has A and C right, but its two rules contradict B and D:
+  - "not pulled again in that mount" is false for B;
+  - "deleted after a start has checked for it is pulled again by the first lookup's `index()`" is
+    false for D.
+- **The real line:** whether this mount's index is built yet. A first start builds it at its root
+  `stat` (`overlay.py:187-188`); a later start leaves it to the first lookup.
+- **Severity:** LOW. It is the same finding as review 2's G6: a seed that misstates the defect (the
+  rubric's seed rule), in prose, with no code consequence. It is not a new class.
+
+**Convention note, not counted as a finding:** round R2 adds two lines over 120 characters outside
+`src/` and `tests/`:
+- the `AGENTS.md` `tests/` row of the Repository map table (`:124`, 1136 characters, a table row);
+- a `ROADMAP.md` entry line (`:274`, 122 characters).
+
+Both files already hold lines of that kind. § *Code style*'s 120 characters is read here as binding
+code, so the maintainer decides whether it covers Markdown.
+
+### Out of Scope, sent to its seed
+
+- **A re-pack can hand a concurrent reader wrong bytes**, reproduced by
+  `probe_reindex_readers_r3.py` (`probe_reindex_readers_r3.log`).
+  - **What happens:** one thread `put`s a member of a TAR source, re-packing and moving the next
+    member's offset; readers read that next member at the tier. 3,543 of 6,151 reads at HEAD on 3.15
+    returned wrong bytes of the right length, and 1,918 of 5,333 on 3.15t, about the same as at base.
+    Listings and every ZIP read stayed right.
+  - **Why it is out of this cycle's Scope:** it predates the round. No engine call reaches it while
+    every mutating call over an archive source fails `EROFS` (R9), and no R-ID here names it.
+  - **Home:** a dated note under the Notes of `issues/archive-journaling-and-locking.md`, committed as
+    `cd7c78d` before the verdict.
+
+### Observations (coverage and reach, not findings)
+
+- **Unknown ZIP file types:** eight `S_IFMT` values outside the seven POSIX types, and a directory
+  mode on a name with no trailing slash, are still served as files (`probe_special_members_r3`).
+  - Only hand-built archives carry them, and R8's Clarification lists the special types this falls
+    outside. This is reach.
+- **`_build_maps` and `reindex` are not on the high-blast-radius table**, though the lock's guarantee
+  now rests on them as well as on `index`.
+  - No gated code moved, so the table's widening rule does not bind. The table is the maintainer's,
+    so this is his to add.
+- **`AGENTS.md` § 11 is already inaccurate:** it says a stray exception "reaches libfuse as an
+  unhandled exception", while mfusepy 3.1.1 answers it with `EINVAL` and logs the traceback.
+  - The text predates the round. The new seed `issues/engine-api-oserror-boundary.md` owns the fix in
+    its R4.
+- **Mutant MR4 survives:** dropping the lock from `reindex` passes every test. `reindex` is reached
+  only by `_repack`, which no engine call reaches while writes fail `EROFS`.
+  - This is a coverage observation by the mutation card's rule. It belongs to
+    `issues/archive-journaling-and-locking.md`, whose cycle adds the callers. MR1–MR3 (the lock, the
+    re-check and the publish order in `index`) are each killed by all six racing rows on both builds.
+- **No other finding in (B).** Re-entrancy is clean: nothing under the lock calls `index()` or
+  `reindex()` again.
+  - A failure inside the build releases the lock and publishes nothing, and the next lookup succeeds
+    (`probe_index_build_failure_r3.head.log`).
+  - The escaping `sqlite3.OperationalError` and `zipfile.BadZipFile` come from build code the round
+    did not change. Their class is owned by `issues/engine-api-oserror-boundary.md`.
+  - `reindex` readers see the old pair or the new pair, never half of one.
+  - The new seed and the edited seeds match the tree: the mfusepy `EINVAL` claim, the 18 adapter
+    methods, the `ROADMAP.md` order, and the re-anchored `overlay.py:356` and `transfer.py:40`.
+
+**Reviewer conduct.** The tree was clean at hand-back (`git status --porcelain` empty). Every mutant
+was planted and restored in exports under `$TMPDIR`, never in the worktree. The sorted `uv pip freeze`
+of both venvs matched the snapshots taken before the launch, as the orchestrator's re-check confirmed
+(`orch/freeze-after*.txt`). The reviewer ran no `git show`, `git cat-file`, `git log -p` or body format.
+It ran `git archive main` once, read-only, to export `archive.py` from `main` for the long lines'
+provenance. That command was outside the prompt's named exports, but not banned, and it read only
+base source. Blindness to author intent is intact.
+
+### Human-gate triggers
+
+**Triggered.**
+- H1 cites `tier/archive.py` (`index`, on the high-blast-radius table, and the file the short list
+  gates whole) and § Invariants § 10.
+- The triggers of cycles 1 and 2 still hold.
+- No remediation starts without the maintainer's sign-off, and H1, as second of its class, needs his
+  ruling first. The gate holds until publish.
+
+### Routing proposed to the maintainer (not yet ruled)
+
+**H1:** § 10 gains the index lock. § Invariants is the maintainer's text, so this is a proposal and
+is not applied. The exact diff is also kept as `.local/review3/orch/h1-agents.diff`:
+
+```diff
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -709,12 +709,24 @@
+   write lock (up to the 5 s busy timeout) and the `UPDATE` that moves every descendant's path, so
+   renaming a large directory delays the same calls, and every replay and commit to the source, for that
+   long. Lock order: **path locks → source
+-  mutex → `_handles_mutex` → SQLite write lock → purge-watch mutex.** Nothing holding it calls `locks.hold`, `_ensure`,
++  mutex → archive index lock → `_handles_mutex` → SQLite write lock → purge-watch mutex.** Nothing
++  holding it calls `locks.hold`, `_ensure`,
+   `getattr` or `readdir` (replay never takes a path lock; a nested `hold()` inside replay is the AB/BA
+   deadlock above). Nothing acquires it inside `db.transaction()`. It is re-entrant because
+   `rename` takes it around its `_vacate`, and the cut around `_serve`, which takes it again to promote
+   off the source; a replay does not nest it, since it runs every row it reaches under the hold its caller
+   took, through `_execute_namespace_locked`.
++- **The archive index lock** (`ArchiveTier._index_lock`, one per archive tier) guards that tier's member
++  index. `index()` takes it with a re-check inside, so the first lookups of a mount build the index once and
++  every caller gets the member and children maps as one published pair; `reindex()` takes it to rescan after a
++  re-pack. It is not a leaf, and it is held across I/O: the scan of the archive, a staged bundle's `_populate`
++  (the whole tar.gz pull and decompress, when the working copy is absent), the cache read and `_persist`'s
++  transaction, so the SQLite write lock is taken inside it. It is taken under a path lock (`readdir`, through
++  the engine's `_populate` and `source.list`), under the source mutex on a promotion off the source
++  (`source.stat` in `TransferPool.copy`, from `_serve`), and under no engine lock at `start`'s root `stat`.
++  Nothing takes it inside `db.transaction()`. Nothing called under it takes an engine lock, or calls `index()`
++  or `reindex()` again: it is a `threading.Lock`, not re-entrant. Every other first lookup of a mount waits
++  for the build, for the whole scan and, when the staged bundle is absent, the whole pull.
+ - **The handle mutex** (`OverlayEngine._handles_mutex`) guards the open-handle table, each handle's
+   `marked_dirty` and `changing`, and the open hop records, `_hops` (§ 6). It is held for a few
+   statements and never across I/O, SQL or a wait; nothing is acquired while it is held, and nothing
+```
+
+- **Where the lock goes in the order:** before `_handles_mutex`. Nothing is taken while
+  `_handles_mutex` is held, so the index lock can never come after it.
+- **The re-pack lock:** the rule that it is taken outside the index lock stays in the seed note. The
+  re-pack lock does not exist yet.
+- **The class:** a by-construction check would be a lint that every lock attribute under `src/` is
+  named in § 10. That would be a `kind: refactor` seed if the maintainer wants the class closed. This
+  routing does not take it.
+
+**G6:** the note is rewritten around "before or after this mount's index is built", covering cases A
+to D. The exact diff is also kept as `.local/review3/orch/g6-seed.diff`:
+
+```diff
+--- a/issues/eviction-one-hop.md
++++ b/issues/eviction-one-hop.md
+@@ -129,11 +129,16 @@
+   `.terrace/bundles/<source tier>.tar` in the durable tier, pulled at mount under a journal intent and
+   counted by that tier's limits as one file at its uncompressed size. Nothing reclaims it: the evictor
+   walks residency rows and the bundle has none, so the pressure rule this seed owns is what will. That
+-  cycle's plan (§ 5) leaves two residuals here. A bundle deleted out of band during a mount is not pulled
+-  again in that mount: the next member read fails `FileNotFoundError` naming the bundle's path. One
+-  deleted after a start has checked for it is pulled again by the first lookup's `index()`, outside any
++  cycle's plan (§ 5) leaves two residuals here. A bundle deleted out of band during a mount does one of
++  two things, by whether it goes before or after this mount's index is built. A first start builds the
++  index itself, at its root `stat` (`engine/overlay.py:187-188`); a later start, whose catalog already
++  holds the root, leaves it to the first lookup. Deleted after the index is built, on either start, the
++  bundle is not pulled again in that mount: the next member read fails `FileNotFoundError` naming the
++  bundle's path, and the tier's counter still counts the bundle. Deleted after a later start has checked
++  for it but before the index is built, it is pulled again by the first lookup's `index()`, outside any
+   intent, and stays counted once. One gone when a start looks, as after a deletion between mounts, is
+-  pulled again by the start and counted a second time; that double count is `issues/audit-command.md`'s
+-  (measured by that cycle's second review). A bundle larger than the durable tier's low watermark keeps
+-  the tier above it, so that tier's clean copies are evicted on every tick, though reads still succeed.
++  pulled again by the start and counted a second time; that double count is `issues/audit-command.md`'s.
++  All four cases were measured by that cycle's second and third reviews. A bundle larger than the
++  durable tier's low watermark keeps the tier above it, so that tier's clean copies are evicted on every
++  tick, though reads still succeed.
+ - Found by: comparing the maintainer's user story of 2026-11-11 with the tree at `64faf27`.
+```
+
+**A spot fix by ruling rather than a fourth review round.** The orchestrator recommends one. Under
+code-review Step 6 the maintainer rules it, the orchestrator verifies it, and
+`set_phase.py --verdict approved --ruled` pins it without counting a pass.
+- **Why it fits:**
+  - Both fixes are prose only. No line under `src/` or `tests/` changes. The files they touch,
+    `AGENTS.md` and `issues/`, feed only `p5`'s `docs`, `figures` and `ledger` checks, and those are
+    re-run.
+  - The maintainer approves each text verbatim anyway: § Invariants is his.
+  - This verdict sets `review.cycle` to 3, the bound. A fourth review round would be past it.
+  - The orchestrator can verify both mechanically:
+    - each diff lands byte for byte;
+    - `tools/lint.sh` and `check_outcomes.py ledger` and `p5` stay green;
+    - H1: the § 10 order is re-checked against `probe_index_lock_order_r3.py`;
+    - G6: the four cases are re-checked against the two deleted-bundle probes.
+- **Where it strains the rule:** Step 6's exception is written for LOW findings, and H1 is HIGH and
+  second of its class. So this is the maintainer's call, made explicitly, not a default.
+  - If he rules the spot fix, the record should say H1's fix was ruled as a doc-only change under that
+    exception.
