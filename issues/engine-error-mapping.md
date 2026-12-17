@@ -119,6 +119,10 @@ Draft R-IDs, to be firmed up at promotion.
   four sites known today are `overlay.py:200`, `:627`, the un-guarded `entry` dereference at `:661`
   and the `mark_dirty` path at `:662`.
   - 2026-11-09: the `overlay.py` line numbers in this item hold at `6a046b4`.
+  - 2026-12-17: R3's blanket boundary, one wrapper at the engine API that turns any other exception into
+    `OSError` EIO, moved to `issues/engine-api-oserror-boundary.md` by the maintainer's ruling on review 2
+    of `spec/archive-spec-plumbing/`. The four sites stay here, each to raise the errno that is true
+    there.
 - **R4** — If the engine cannot serve an entry because no resident copy exists, then it shall raise an
   `OSError` subclass whose `errno` the adapter forwards unchanged to libfuse. The errno is named at
   promotion; see the open question below.

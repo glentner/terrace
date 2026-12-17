@@ -260,6 +260,11 @@ lines in one convention commit.
   other way round. The lock guards the index only: re-packs stay unserialized, which
   `issues/archive-journaling-and-locking.md` owns, and it and `issues/freethreaded-concurrency-stress.md`
   carry dated notes saying so.
+- **The (b) seed:** `issues/engine-api-oserror-boundary.md`, `kind: refactor`, `status: unshaped`, cut
+  from `issues/engine-error-mapping.md`'s R3 (which gains a dated note) and indexed in `ROADMAP.md`
+  directly ahead of `issues/archive-journaling-and-locking.md`. It records the ruling that through a
+  mount mfusepy answers a stray `Exception` with `EINVAL` and logs its traceback, so the boundary
+  corrects the errno and is not a crash fix.
 
 ---
 
@@ -590,6 +595,9 @@ Linux host with `/dev/fuse`, and here the test skips by the platform gate. The r
 
   Each note cites `spec/archive-spec-plumbing/`.
 - [x] *Review 1 (2026-12-16):* the `AGENTS.md` figures and timings for the rows the remediation adds.
+- [x] *Review 2 (2026-12-17):* the (b) seed, `issues/engine-api-oserror-boundary.md`, and its `ROADMAP.md`
+  entry ahead of `issues/archive-journaling-and-locking.md`'s; a dated note in
+  `issues/engine-error-mapping.md`'s R3.
 - [x] *Review 1 (2026-12-16), F4:* the high-blast-radius table: rows for `_stage_bundle`, `read_only` with
   `_refuse` and every `EROFS` guard (the four the review found unlisted: `mkdir`, `unlink`, `rmdir`,
   `_set_meta`), `enlist`, and the homes this remediation adds (`_stage_dir_owner`, `materialize_dirs`,
