@@ -1,0 +1,102 @@
+diff --git a/src/terrace/engine/overlay.py b/src/terrace/engine/overlay.py
+index 5306bf8..2c6abeb 100644
+--- a/src/terrace/engine/overlay.py
++++ b/src/terrace/engine/overlay.py
+@@ -144,9 +144,25 @@ class OverlayEngine:
+         self.lifecycle = Lifecycle(self.db)
+         self.transfers = TransferPool(self.db, workers=self.workers)
+         now = self.clock()
+-        if self.lifecycle.load() is None:
+-            self.lifecycle.create(self.spec.name, uuid=str(uuid4()), now=now)
++        before = self.lifecycle.load() or self.lifecycle.create(self.spec.name, uuid=str(uuid4()), now=now)
+         self.overlay = self.lifecycle.begin_mount(socket.gethostname(), now=now)
++        try:
++            self._attach_stack(now)
++        except BaseException as refusal:
++            # A refused start served nothing: put the flag back as it was, so the next start reads the refusal's
++            # own cause and not a crash. Set first and settled here, a process killed during the attach still
++            # leaves 'mounted' (the crash gate). If the settle itself fails, the flag stays 'mounted'.
++            try:
++                self.lifecycle.end_mount(before.shutdown_state)
++            except Exception as error:
++                log.error(f'Could not settle a refused start back to {before.shutdown_state!r}: {error}')
++                refusal.add_note(f'shutdown_state left mounted: {error}')
++            raise
++        self.started = True
++        log.info(f'Engine started (overlay={self.spec.name}, tiers={len(self.tiers)})')
++
++    def _attach_stack(self, now: float) -> None:
++        """Attach every tier (markers verified), pull a tar.gz bundle, and populate the root entry."""
+         for position, tier_spec in enumerate(self.spec.tiers):
+             if tier_spec.type == 's3':
+                 from terrace.tier.s3 import S3Tier               # lazy: keeps the engine importable without obstore
+@@ -189,8 +205,6 @@ class OverlayEngine:
+             self.catalog.add('/', 'dir', mode=stat.mode if stat.mode is not None else 0o755,
+                              uid=stat.uid or 0, gid=stat.gid or 0, mtime=stat.mtime,
+                              ctime=stat.ctime or stat.mtime, atime=stat.atime or stat.mtime, source_path='/')
+-        self.started = True
+-        log.info(f'Engine started (overlay={self.spec.name}, tiers={len(self.tiers)})')
+ 
+     def _stage_bundle(self) -> None:
+         """
+diff --git a/src/terrace/state/registry.py b/src/terrace/state/registry.py
+index e3ca9be..e690b67 100644
+--- a/src/terrace/state/registry.py
++++ b/src/terrace/state/registry.py
+@@ -128,16 +128,36 @@ class TierRegistry:
+         tiers share the identity/generation logic.
+         """
+         record, new = self.register(name, position=position, type=type, role=role, scope=scope)
++        status = None
++        try:
++            status = self._marker_status(record, new, uuid=uuid, now=now, read=read, write=write)
++            return record, status
++        finally:
++            if new and status is not MarkerStatus.OK:
++                self._forget(name)
++
++    @staticmethod
++    def _marker_status(record: TierRecord, new: bool, *, uuid: str, now: float, read, write) -> MarkerStatus:
++        """Initialize a new registration's missing marker, or verify the marker found."""
+         try:
+             marker = read()
+         except MarkerError:
+-            return record, MarkerStatus.CORRUPT
++            return MarkerStatus.CORRUPT
+         if marker is None:
+             if not new:
+-                return record, MarkerStatus.MISSING
+-            write(Marker(uuid=uuid, tier=name, generation=record.generation, written=now))
+-            return record, MarkerStatus.OK
+-        return record, marker.status(uuid=uuid, tier=name, generation=record.generation)
++                return MarkerStatus.MISSING
++            write(Marker(uuid=uuid, tier=record.name, generation=record.generation, written=now))
++            return MarkerStatus.OK
++        return marker.status(uuid=uuid, tier=record.name, generation=record.generation)
++
++    def _forget(self, name: str) -> None:
++        """Remove a registration this attach made and could not complete; a failure leaves it and is logged."""
++        try:
++            with self._atomic():
++                self.db.execute(t'DELETE FROM tier_usage WHERE tier = {name}')
++                self.db.execute(t'DELETE FROM tier WHERE name = {name}')
++        except Exception as error:
++            log.error(f'Could not remove the refused registration of tier {name!r}: {error}')
+ 
+     def enlist(self, name: str, *, position: int, type: str, role: str, scope: str,
+                meta: dict) -> Tuple[TierRecord, MarkerStatus]:
+diff --git a/tests/engine/test_archive_source.py b/tests/engine/test_archive_source.py
+index 11da9ca..e708b75 100644
+--- a/tests/engine/test_archive_source.py
++++ b/tests/engine/test_archive_source.py
+@@ -362,9 +362,7 @@ def test_interrupted_bundle_count_is_recovered_at_restart(tmp_path: Path, stoppe
+     inode = bundle.stat().st_ino
+     assert [intent.id for intent in first.journal.pending('scratch')] == [failed[0].id]
+     assert first.registry.usage('scratch') == TierUsage(bytes=0, files=0)
+-    # The crash gate belongs to the audit, which this test does not drive: settle the flag as a recovering mount
+-    # would, so the restart reaches the pull.
+-    first.lifecycle.end_mount('clean')
++    assert first.lifecycle.load().shutdown_state == 'clean'
+     first.transfers.stop()
+     first.db.close()
+     second = started(spec, stopped)
