@@ -441,3 +441,29 @@ Clarification says.
   within a mount (the read fails `FileNotFoundError`), and a re-pull at the next start counted once.
   The double count between mounts stays with `issues/audit-command.md`.
 - The four over-long lines are wrapped to 120, if the maintainer counts them.
+
+## Sign-off on review cycle 2 (2026-12-17)
+
+The maintainer ruled the three calls on 2026-12-17, as recommended above, with these riders.
+
+- **G1: (a) in this cycle, in the lock form.** `index()` takes a tier-local lock with a re-check
+  inside, and `_build_maps` publishes both maps in one assignment. `reindex()` goes through the same
+  path. Reordering the assignments alone is not enough: it stops the `AttributeError`, but several
+  first lookups can still scan and `_persist` at once. A forced-interleave test pins it under 3.15
+  and 3.15t.
+- **(b) becomes a seed,** `kind: refactor`, cut from `issues/engine-error-mapping.md`'s R3 and
+  ordered in `ROADMAP.md` ahead of `issues/archive-journaling-and-locking.md`. The seed records that,
+  through a real mount, the FUSE binding already answers a stray exception with `EINVAL` and logs its
+  traceback. (b) therefore corrects the errno; it is not a crash fix.
+- **G2 and G3: signed off as routed,** as one fix with the shapes and the mutant family listed above.
+- **G4 to G6 and the four over-long lines: one convention commit.** The long lines count.
+- **CI flakes, noted and not fixed here.** Run 49974975609 failed on the review commit `93f5a74`, in
+  `tests/loop/test_helper.py::test_an_interrupt_after_main_in_process_stops_the_caller`, macOS only.
+  That commit changes no code. It gets a dated note in `issues/loop-helper-signal-windows.md`, next to
+  the reviewer's `test_store_answers_then_refuses_after_stop` failure (`helper-flake.log`). The head
+  must be green before publish.
+- **Review 3 is scoped to this round.** It verifies each named finding with its probe, and it reads
+  this round's diff blind for new defects, since the lock is new concurrency code in a gated
+  function. A CONFIRMED finding in that diff goes back to the maintainer as a question.
+
+The human gate still holds. Publish needs the maintainer's sign-off recorded here after review 3.
