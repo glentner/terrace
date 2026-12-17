@@ -186,5 +186,12 @@ Draft R-IDs, to be firmed up at promotion.
   first lets a write reach an archive source lifts that refusal and settles where a direct-update
   archive's marker lives (`spec/archive-spec-plumbing/GOAL.md`, Clarification Q1, the write case);
   while writes are refused an archive source carries no marker of its own.
+- 2026-12-17 (`spec/archive-spec-plumbing/`, review cycle 2): the index is guarded now, the re-pack is
+  not. `ArchiveTier.index` builds under a tier-local lock with a re-check inside, `_build_maps` publishes
+  the member and children maps as one pair in one assignment, and `reindex` takes the same lock, so no
+  reader sees one map without the other and the first lookups of a mount scan the archive once. Two
+  `put`s still each take the same member set from the index and re-pack, so the lost member above
+  stands, and so does the lock this seed adds. That lock has to be taken outside the index lock:
+  `_repack` ends in `reindex`.
 - Found by: the invariant audit run during the software-factory port (2026-08-22) — the
   tier-invariants and state-invariants briefs.

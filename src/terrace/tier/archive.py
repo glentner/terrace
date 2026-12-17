@@ -5,7 +5,7 @@
 
 # Type annotations
 from __future__ import annotations
-from typing import TYPE_CHECKING, BinaryIO, Iterator, Optional, Protocol, Final, runtime_checkable
+from typing import TYPE_CHECKING, BinaryIO, Iterator, NamedTuple, Optional, Protocol, Final, runtime_checkable
 
 # Standard libs
 import io
@@ -18,6 +18,7 @@ import errno
 import shutil
 import tarfile
 import zipfile
+import threading
 from uuid import uuid4
 from pathlib import Path, PurePosixPath
 from dataclasses import dataclass, field, replace
@@ -209,6 +210,13 @@ class _WriteSpec:
     content: Optional[bytes] = None              # new bytes for a put/replaced member
 
 
+class _Maps(NamedTuple):
+    """The member map and the children map of one index build, published together."""
+
+    members: dict[str, ArchiveMember]            # overlay-absolute path -> member
+    children: dict[str, list[str]]               # directory path -> its members' paths
+
+
 def _zip_mtime(date_time: tuple) -> float:
     """Convert a ZIP DOS date-time 6-tuple to epoch seconds (local time; ZIP carries no zone)."""
     try:
@@ -268,8 +276,8 @@ class ArchiveTier:
         self._loc: InnerLocation = PosixInnerLocation(self.bundle) if self._staged else inner
         self._loc_fmt = 'tar' if self._staged else fmt
         self._last_resync: Optional[float] = None
-        self._members: Optional[dict[str, ArchiveMember]] = None
-        self._children: Optional[dict[str, list[str]]] = None
+        self._maps: Optional[_Maps] = None
+        self._index_lock = threading.Lock()
 
     # -- path helpers -----------------------------------------------------------------------------------------------
 
@@ -304,32 +312,44 @@ class ArchiveTier:
 
     # -- indexing ---------------------------------------------------------------------------------------------------
 
-    def index(self) -> None:
-        """Ensure the member map is loaded: populate a staged working copy, then load or build the index."""
-        if self._members is not None:
-            return
-        created = self._populate() if self._staged else False
-        cached = [] if created else self._load_cache()
-        if not cached:
-            cached = self._scan()
-            self._persist(cached)
-            log.debug(f'Indexed archive {self._loc.identity} ({len(cached)} members, tier={self.name})')
-        self._build_maps(cached)
+    def index(self) -> _Maps:
+        """
+        The member and children maps, built once: populate a staged working copy, then load or build the index.
+
+        The first lookups of a mount can arrive on several threads at once. One builds under the index lock while
+        the others wait for it and take its maps, so the archive is scanned and its cache written once, and no
+        caller sees one map without the other. The build writes the cache under the index lock, so the SQLite
+        write lock is taken inside it and never the other way round; it takes no other lock.
+        """
+        maps = self._maps
+        if maps is not None:
+            return maps
+        with self._index_lock:
+            if self._maps is None:
+                created = self._populate() if self._staged else False
+                cached = [] if created else self._load_cache()
+                if not cached:
+                    cached = self._scan()
+                    self._persist(cached)
+                    log.debug(f'Indexed archive {self._loc.identity} ({len(cached)} members, tier={self.name})')
+                self._build_maps(cached)
+            return self._maps
 
     def reindex(self) -> None:
-        """Rescan the working archive and replace the cache — used after a re-pack or a re-populate."""
-        members = self._scan()
-        self._persist(members)
-        self._build_maps(members)
+        """Rescan the working archive and replace the cache, under the index lock — used after a re-pack."""
+        with self._index_lock:
+            members = self._scan()
+            self._persist(members)
+            self._build_maps(members)
         log.debug(f'Reindexed archive {self._loc.identity} ({len(members)} members, tier={self.name})')
 
     def _build_maps(self, members: list[ArchiveMember]) -> None:
-        """Populate the in-memory member and children maps from an index."""
-        self._members = {member.member: member for member in members}
+        """Build the member and children maps from an index, and publish both in one assignment."""
+        by_path = {member.member: member for member in members}
         children: dict[str, list[str]] = {}
         for member in members:
             children.setdefault(str(PurePosixPath(member.member).parent), []).append(member.member)
-        self._children = children
+        self._maps = _Maps(by_path, children)
 
     def _load_cache(self) -> list[ArchiveMember]:
         """Read the cached member index for this tier from `archive_index`."""
@@ -540,36 +560,36 @@ class ArchiveTier:
 
     def stat(self, path: PurePosixPath) -> Optional[TierStat]:
         """Metadata for `path`, or None when missing; the root is always a directory."""
-        self.index()
+        members = self.index().members
         pure = self._pure(path)
         if pure == ROOT:
             return TierStat(kind='dir', size=0, mtime=0.0)
         if self._internal(pure):
             return None
-        member = self._members.get(str(pure))
+        member = members.get(str(pure))
         return None if member is None else self._stat_of(member)
 
     def list(self, path: PurePosixPath) -> Iterator[TierEntry]:
         """Entries of the directory at `path`, name-sorted, excluding managed internals."""
-        self.index()
+        members, children = self.index()
         pure = self._pure(path)
         if pure != ROOT:
-            member = self._members.get(str(pure))
+            member = members.get(str(pure))
             if member is None:
                 raise FileNotFoundError(errno.ENOENT, 'No such file or directory', str(pure))
             if member.kind != 'dir':
                 raise NotADirectoryError(errno.ENOTDIR, 'Not a directory', str(pure))
-        for child in sorted(self._children.get(str(pure), [])):
-            member = self._members[child]
+        for child in sorted(children.get(str(pure), [])):
+            member = members[child]
             yield TierEntry(name=PurePosixPath(child).name, kind=member.kind, stat=self._stat_of(member))
 
     def read(self, path: PurePosixPath, offset: int = 0, size: int = -1) -> bytes:
         """Bytes of the file at `path`; the whole member is extracted, then offset/size is applied."""
-        self.index()
+        members = self.index().members
         pure = self._pure(path)
         if self._internal(pure):
             raise FileNotFoundError(errno.ENOENT, 'No such file or directory', str(pure))
-        member = self._members.get(str(pure))
+        member = members.get(str(pure))
         if member is None:
             raise FileNotFoundError(errno.ENOENT, 'No such file or directory', str(pure))
         if member.kind == 'dir':
@@ -587,9 +607,8 @@ class ArchiveTier:
 
     def usage(self) -> TierUsage:
         """Stored totals from the index: summed file sizes and file count."""
-        self.index()
         total = count = 0
-        for member in self._members.values():
+        for member in self.index().members.values():
             if member.kind == 'file':
                 total += member.size
                 count += 1
@@ -600,7 +619,7 @@ class ArchiveTier:
     def _current_specs(self) -> list[_WriteSpec]:
         """Write specs for the current live members (synthetic ancestor dirs are re-derived on reindex)."""
         specs: list[_WriteSpec] = []
-        for member in self._members.values():
+        for member in self.index().members.values():
             if member.kind == 'dir' and member.offset == SYNTHETIC:
                 continue
             specs.append(_WriteSpec(path=member.member, kind=member.kind, mode=member.mode, mtime=member.mtime,
@@ -677,10 +696,10 @@ class ArchiveTier:
 
     def set_meta(self, path: PurePosixPath, meta: FileMeta) -> None:
         """Apply mode/mtime to the existing member at `path` (content preserved); ownership is not retained."""
-        self.index()
+        members = self.index().members
         pure = self._pure(path)
         self._guard(pure)
-        if str(pure) not in self._members:
+        if str(pure) not in members:
             raise FileNotFoundError(errno.ENOENT, 'No such file or directory', str(pure))
         specs = [replace(spec, mode=meta.mode if meta.mode is not None else spec.mode,
                          mtime=meta.mtime if meta.mtime is not None else spec.mtime)
@@ -691,10 +710,10 @@ class ArchiveTier:
 
     def delete(self, path: PurePosixPath) -> None:
         """Remove the file at `path`; idempotent (a committed unlink re-run never fails)."""
-        self.index()
+        members = self.index().members
         pure = self._pure(path)
         self._guard(pure)
-        member = self._members.get(str(pure))
+        member = members.get(str(pure))
         if member is None:
             return
         if member.kind == 'dir':
@@ -705,17 +724,17 @@ class ArchiveTier:
     def mkdir(self, path: PurePosixPath, mode: int = 0o777, *,
               uid: Optional[int] = None, gid: Optional[int] = None) -> None:
         """Create the directory at `path`; the parent must exist. `uid` and `gid` are accepted and ignored."""
-        self.index()
+        members = self.index().members
         pure = self._pure(path)
         self._guard(pure)
         parent = str(pure.parent)
         if parent != '/':
-            holder = self._members.get(parent)
+            holder = members.get(parent)
             if holder is None:
                 raise FileNotFoundError(errno.ENOENT, 'No such file or directory', parent)
             if holder.kind != 'dir':
                 raise NotADirectoryError(errno.ENOTDIR, 'Not a directory', parent)
-        if str(pure) in self._members:
+        if str(pure) in members:
             raise FileExistsError(errno.EEXIST, 'File exists', str(pure))
         specs = self._current_specs()
         specs.append(_WriteSpec(path=str(pure), kind='dir', mode=stat.S_IMODE(mode), mtime=0.0))
@@ -724,32 +743,32 @@ class ArchiveTier:
 
     def rmdir(self, path: PurePosixPath) -> None:
         """Remove the directory at `path`; it must exist and be empty."""
-        self.index()
+        members, children = self.index()
         pure = self._pure(path)
         self._guard(pure)
-        member = self._members.get(str(pure))
+        member = members.get(str(pure))
         if member is None:
             raise FileNotFoundError(errno.ENOENT, 'No such file or directory', str(pure))
         if member.kind != 'dir':
             raise NotADirectoryError(errno.ENOTDIR, 'Not a directory', str(pure))
-        if self._children.get(str(pure)):
+        if children.get(str(pure)):
             raise OSError(errno.ENOTEMPTY, 'Directory not empty', str(pure))
         self._repack([spec for spec in self._current_specs() if spec.path != str(pure)])
         log.trace(f'Rmdir {pure} (tier={self.name})')
 
     def rename(self, old: PurePosixPath, new: PurePosixPath) -> None:
         """Move `old` to `new` (subtree for directories), replacing anything at `new`."""
-        self.index()
+        members = self.index().members
         pure_old, pure_new = self._pure(old), self._pure(new)
         self._guard(pure_old)
         self._guard(pure_new)
         old_s, new_s = str(pure_old), str(pure_new)
-        if old_s not in self._members:
+        if old_s not in members:
             raise FileNotFoundError(errno.ENOENT, 'No such file or directory', old_s)
         if new_s == old_s or new_s.startswith(old_s + '/'):
             raise OSError(errno.EINVAL, 'Cannot rename a path into its own subtree', new_s)
         prefix = old_s + '/'
-        drop = {new_s} | {path for path in self._members if path.startswith(new_s + '/')}
+        drop = {new_s} | {path for path in members if path.startswith(new_s + '/')}
         specs: list[_WriteSpec] = []
         for spec in self._current_specs():
             if spec.path == old_s or spec.path.startswith(prefix):

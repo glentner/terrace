@@ -3,15 +3,15 @@ slug: archive-spec-plumbing
 title: Make archive sources reachable from a spec file
 kind: feature
 appetite: big
-status: blocked
+status: in_progress
 branch: feature/archive-spec-plumbing
 base: main
-current_phase: done
-last_updated: '2026-12-16'
+current_phase: P1
+last_updated: '2026-12-17'
 phases:
 - id: P1
   name: The engine serves a direct-update archive source, registered with no marker
-  status: done
+  status: in_progress
   satisfies:
   - R6
   - R8
@@ -19,10 +19,10 @@ phases:
   parallel: false
   hammerable: false
   hill: uphill
-  verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all
+  verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all && uv run python -I spec/archive-spec-plumbing/remediation/review2.py all
 - id: P2
   name: A tar.gz bundle is pulled into the durable tier, journaled and counted
-  status: done
+  status: in_progress
   satisfies:
   - R6
   - R7
@@ -32,7 +32,7 @@ phases:
   parallel: false
   hammerable: false
   hill: uphill
-  verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all
+  verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all && uv run python -I spec/archive-spec-plumbing/remediation/review2.py all
 - id: P3
   name: Every mutating engine call over an archive source fails EROFS
   status: done
@@ -63,7 +63,7 @@ phases:
   verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all
 - id: P5
   name: The mount test, the documents and the figures
-  status: done
+  status: in_progress
   satisfies:
   - R10
   - R11
@@ -72,7 +72,7 @@ phases:
   parallel: false
   hammerable: false
   hill: uphill
-  verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all
+  verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all && uv run python -I spec/archive-spec-plumbing/remediation/review2.py all
 review:
   last_reviewed_commit: 8cf2ae1a62a424190d5d302497d2950b38e66b26
   verdict: changes-requested
@@ -233,6 +233,34 @@ from `184115f` to `55cc51b`, so the frozen gate's `harness` and `ids` modes, whi
   under `-n auto`, `main` against this branch back to back: 32.4 s and 32.3 s against 31.8 s and
   32.0 s.
 
+**Remediation of review cycle 2 (amendment, build, 2026-12-17).** The maintainer ruled review 2 on
+2026-12-17 (`REVIEW.md` § *Sign-off on review cycle 2*): G1 in this cycle in the lock form; the
+by-construction boundary, routing (b), cut into a seed; G2 and G3 as routed; G4 to G6 and the four long
+lines in one convention commit.
+
+- **Reopened:** P1 (G1, and G2 and G3 for zip and tar; R6, R8), P2 (G1 and G3 for tar.gz; R6, R8) and P5
+  (the seed, G4 to G6, the figures; R11). Each fix is its own commit, in this order: G1, the seed, G2 with
+  G3, the convention commit. The FSM goes back to `in_review` in the last.
+- **Retuned gate.** P1, P2 and P5 run the latest done gate, `check_outcomes.py p5` and `review1.py all`,
+  plus `remediation/review2.py all`. They share the command, so one run on the final tree stands for all
+  three.
+- **Checkers** (`remediation/review2.py`, mutants in `remediation/review2_mutants.py`, planted as review
+  1's are): C2-G1 to C2-G3, one per finding of review cycle 2.
+- **G1:** `ArchiveTier.index` builds under a tier-local lock with a re-check inside; `_build_maps`
+  builds both maps in locals and publishes them as one `_Maps` pair in one assignment; `reindex` takes
+  the same lock. Every reader takes the pair from `index()` once per call. Pinned by
+  `test_first_lookups_racing_the_index_build_list_their_members[*]`, three types with the index cached
+  or gone: one thread's build is held in its children loop on a second start while a second thread
+  lists another directory and reaches the lock. Both list their members, and the build reads the cache
+  once (and, when it is gone, scans and writes it once). Five mutants, each killed by all six rows: the
+  member map published first, the pair published before the children map is filled, both maps built in
+  place, the lock dropped, the re-check dropped. The rows pass under 3.15 and under 3.15t with the GIL
+  disabled (`review2.py freethreaded`, the 3.15t interpreter named by `REVIEW2_FREETHREADED_PYTHON`).
+  The build writes the cache under the lock, so the SQLite write lock is taken inside it and never the
+  other way round. The lock guards the index only: re-packs stay unserialized, which
+  `issues/archive-journaling-and-locking.md` owns, and it and `issues/freethreaded-concurrency-stress.md`
+  carry dated notes saying so.
+
 ---
 
 ## Phase P1 — The engine serves a direct-update archive source, registered with no marker
@@ -292,6 +320,8 @@ cleanly, and lists and reads every member through the engine API. Nothing parses
 - [x] *Review 1 (2026-12-16):* F1 for zip and tar, `ArchiveTier._member_bytes` and
   `tests/engine/test_archive_member_errors.py`; F2 for zip and tar,
   `test_member_below_a_directory_without_owner_write_reads[zip-*|tar-*]`.
+- [x] *Review 2 (2026-12-17):* G1, the index lock, `ArchiveTier.index`, `reindex` and `_build_maps`;
+  `test_first_lookups_racing_the_index_build_list_their_members[zip-*|tar-*]`.
 - **Verify:** `tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p1`.
   - Every row above passes.
   - The unit lane has no failure, exactly the nine stage xfails, and at least 842 plus 17 passes.
@@ -363,6 +393,8 @@ members read at their offsets.
   `partial/` and `marker` do not.
 - [x] *Review 1 (2026-12-16):* F1 and F2 for tar.gz; F3's `bundle_path` check and
   `test_unsafe_source_name_writes_no_bundle[*]`; S3, `test_failed_bundle_pull_resolves_its_intent`.
+- [x] *Review 2 (2026-12-17):* G1 for tar.gz,
+  `test_first_lookups_racing_the_index_build_list_their_members[tar.gz-*]`.
 - **Verify:** `tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p2`.
   - P1's and P2's rows all pass.
   - Nine stage xfails, and at least 842 plus 26 passes.

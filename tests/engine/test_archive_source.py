@@ -10,9 +10,11 @@ from typing import Dict, Iterator, Set, Tuple
 # Standard libs
 import io
 import os
+import sys
 import gzip
 import stat
 import shutil
+import threading
 import hashlib
 import tarfile
 import zipfile
@@ -483,3 +485,97 @@ def test_failed_bundle_pull_resolves_its_intent(tmp_path: Path, stopped: list) -
     assert engine.journal.pending() == []
     assert list(bundle_of(tmp_path).parent.iterdir()) == []
     assert engine.registry.usage('scratch') == TierUsage(bytes=0, files=0)
+
+
+# -- first lookups that race the index build ----------------------------------------------------------------------
+
+class Pausing(list):
+    """An index's members, unchanged; the index build's second pass over them (its children loop) waits once."""
+
+    def __init__(self, items: list, inside: threading.Event, resume: threading.Event) -> None:
+        super().__init__(items)
+        self.passes, self.inside, self.resume = 0, inside, resume
+
+    def __iter__(self):
+        if sys._getframe(1).f_code.co_name == '_build_maps':
+            self.passes += 1
+            if self.passes == 2 and not self.inside.is_set():
+                self.inside.set()
+                self.resume.wait(30)
+        return super().__iter__()
+
+
+class Watched:
+    """The index lock, noting when the second thread reaches it."""
+
+    def __init__(self, lock) -> None:
+        self.lock, self.reached = lock, threading.Event()
+
+    def __enter__(self):
+        if threading.current_thread().name == 'second':
+            self.reached.set()
+        return self.lock.__enter__()
+
+    def __exit__(self, *exc) -> None:
+        return self.lock.__exit__(*exc)
+
+
+@mark.parametrize('cache', ['cached', 'scanned'])
+@mark.parametrize('fmt', FORMATS)
+def test_first_lookups_racing_the_index_build_list_their_members(tmp_path: Path, stopped: list,
+                                                                  monkeypatch: MonkeyPatch, fmt: str,
+                                                                  cache: str) -> None:
+    """
+    On a second start nothing indexes the archive, so the first lookups build the index. One thread's build is held
+    inside its children loop while a second thread lists another directory: the second waits for the build rather
+    than reading half an index, and both list their members. The build runs once: one cache read and, when the
+    cache is gone (`scanned`), one scan and one cache write.
+    """
+    archive = build_archive(tmp_path / 'data', fmt)
+    spec = archive_spec(tmp_path, archive, fmt)
+    started(spec, stopped).stop()
+    second = started(spec, stopped)
+    tier = second.source
+    assert tier._maps is None, 'the second start indexed the archive'
+    if cache == 'scanned':
+        tier._persist([])
+    inside, resume = threading.Event(), threading.Event()
+    calls = {'load': 0, 'scan': 0, 'persist': 0}
+
+    def counted(name: str, original):
+        def call(self: ArchiveTier, *args):
+            calls[name] += 1
+            found = original(self, *args)
+            if name != 'persist' and threading.current_thread().name == 'first':
+                return Pausing(found, inside, resume)
+            return found
+        return call
+
+    for name, attribute in (('load', '_load_cache'), ('scan', '_scan'), ('persist', '_persist')):
+        monkeypatch.setattr(ArchiveTier, attribute, counted(name, getattr(ArchiveTier, attribute)))
+    watched = Watched(tier._index_lock)
+    tier._index_lock = watched
+    listed: Dict[str, object] = {}
+
+    def run(name: str, path: str) -> None:
+        try:
+            listed[name] = sorted(entry.path for entry in second.readdir(path))
+        except Exception as error:
+            listed[name] = error
+
+    first = threading.Thread(target=run, args=('first', '/headed'), name='first', daemon=True)
+    racer = threading.Thread(target=run, args=('second', '/bare'), name='second', daemon=True)
+    try:
+        first.start()
+        assert inside.wait(30), 'the first build never reached its children loop'
+        racer.start()
+        while racer.is_alive() and not watched.reached.wait(0.01):
+            pass
+    finally:
+        resume.set()
+        first.join(30)
+        racer.join(30)
+    assert not first.is_alive() and not racer.is_alive()
+    assert listed == {'first': ['/headed/big.bin', '/headed/two.txt'], 'second': ['/bare/deep']}
+    assert calls == ({'load': 1, 'scan': 0, 'persist': 0} if cache == 'cached' else
+                     {'load': 1, 'scan': 1, 'persist': 1})
