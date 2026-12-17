@@ -170,6 +170,15 @@ Draft R-IDs, to be firmed at promotion — and likely redistributed if the seed 
   `'active'` (`src/terrace/state/schema.sql:112`) and nothing sets it.
   [`issues/copy-lifecycle-state-machine.md`](copy-lifecycle-state-machine.md) notes the state it was reserved
   for.
+- 2026-11-28 (`spec/archive-spec-plumbing/`): the tar.gz bundle pull's temp now sits beside the bundle
+  in the durable tier's `.terrace/bundles/` (the adapter's `atomic_write` sibling), inside the tier root
+  but still outside `partial/`, so item 3's orphan convention does not cover it. The pull itself is
+  bracketed by a `promote` intent with no entry.
+- 2026-12-16 (`spec/archive-spec-plumbing/`, measured during review 1's remediation): a `[[tier]]`
+  entry that is not a table (`tier = [1]`, `tier = ["x"]` above `[overlay]`) makes `OverlaySpec.parse`
+  raise `AttributeError` from `TierSpec.from_data` (`src/terrace/tier/spec.py`, its first
+  `data.get('name')`), not a `SpecError`. `main` has the same call. Recorded here, not fixed in that
+  cycle.
 - Found by: the invariant audit run during the software-factory port (2026-08-22). Findings 1, 2 and 3
   from the state-store topic; 3 (the archive temp), 5 and 6 from the tier-atomicity topic; 4 from the
   FUSE-adapter and layering topic.

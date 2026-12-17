@@ -58,6 +58,10 @@ The audit named three pieces of unguarded shared state, none of which any test w
   `:476`, `:481`, `:491`, `:511`, `:522`, `:602`, `:616`, `:631`, `:648`, `:665`, `:670`).
   `engine/locks.py` is path-keyed, so two writes to different members of the same archive are not
   serialized against each other or against a concurrent `index()`.
+  - 2026-12-17 (`spec/archive-spec-plumbing/`, review cycle 2): the two maps are one `_Maps` pair now,
+    built under a tier-local index lock and published in one assignment by `index` and `reindex`; each
+    reader takes the pair once per call. Two writes to different members are still not serialized,
+    which `issues/archive-journaling-and-locking.md` owns.
 
 None of this was reproduced; it was found by reading, and the citations are the evidence. The
 doubled-log-line race is the one that would be cheapest to demonstrate.

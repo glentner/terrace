@@ -56,4 +56,11 @@ signal handling back and no descriptor it later opens receives signal bytes.
   the pipe.
 - Related: `spec/local-bundle-loop/REVIEW.md` (cycle 4, N1) and its probes; `tests/loop/test_helper.py`
   `test_main_in_process_gives_the_caller_its_signal_handling_back`.
+- 2026-12-17 (`spec/archive-spec-plumbing/`, the maintainer's ruling on its review 2): two failures in
+  `tests/loop/test_helper.py` under load, noted and not fixed there. CI run 49974975609, on `93f5a74`, a
+  commit that changes only that cycle's `REVIEW.md` and `TECH.md`, failed on macOS alone in
+  `test_an_interrupt_after_main_in_process_stops_the_caller` ("SIGINT did not stop a process after the
+  helper ran in it"); Linux on 3.15 and 3.15t and lint passed, and the same code was green at `8cf2ae1`.
+  That review also saw `test_store_answers_then_refuses_after_stop` fail once in a parallel run, then
+  pass 3 of 3 alone. Whether either is one of the windows above is not measured.
 - Found by: `local-bundle-loop` review cycle 4 (2026-11-16).

@@ -269,6 +269,18 @@ how a bundle source catches up; the database and the durable tier), and the seed
 two remain its own (where tombstones live; what excludes a directory rename) and that how a POSIX or
 object-prefix source catches up is still its decision.
 
+### One boundary at the engine API turns any other exception into `OSError`
+
+**Seed:** [`issues/engine-api-oserror-boundary.md`](issues/engine-api-oserror-boundary.md) · `refactor` · appetite small
+
+Every failure out of the VFS-operations API is meant to be an `OSError`, and each origin that breaks
+it has been found and fixed one at a time; two more were found over archive sources. One wrapper
+around the methods the adapter calls re-raises an `OSError` unchanged and turns anything else into
+`EIO`, logged with its traceback. Through a mount the binding already answers a stray exception with
+`EINVAL`, so this corrects the errno; it is not a crash fix. Placed ahead of the archive journaling
+cycle, which lifts the read-only refusal and adds callers behind the same API. Cut from
+`issues/engine-error-mapping.md`'s R3, which keeps the per-site errnos.
+
 ### Bring archive mutations under the journal and a lock
 
 **Seed:** [`issues/archive-journaling-and-locking.md`](issues/archive-journaling-and-locking.md) · `fix` · appetite big
@@ -582,6 +594,16 @@ that has been unlinked raises `LookupError` out of `mark_dirty`. The second is t
 `tempfile` pattern — create, open, unlink, write — which POSIX requires to succeed, and the adapter
 maps neither, so it reaches libfuse as an unhandled exception. The existing test covers only the read
 case.
+
+### A source directory with no mode, or without owner search, blocks promotion below it
+
+**Seed:** [`issues/source-directory-mode.md`](issues/source-directory-mode.md) · `fix` · appetite small
+
+The engine catalogs a source directory that reports no mode as `0o644`, and a promotion creates the
+stage's ancestors with those exact bits, so no file below can be promoted by a user who is not root.
+An S3 source reports every directory that way; a directory whose own mode lacks owner `w` or `x`
+does the same at any source. `archive-spec-plumbing` met it over a ZIP and fixed only the archive
+adapter (2026-11-28). Small, and independent of the order above.
 
 ### Through the mount, an object-store file is root's and no file occupies a block
 

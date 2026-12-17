@@ -181,5 +181,35 @@ Draft R-IDs, to be firmed up at promotion.
   4. **Does `'compact'` keep its slot?** Re-pack makes compaction implicit, so the action may be dead
      vocabulary — but removing it from the schema `CHECK` carries the same migration cost as adding
      anything else.
+- 2026-11-28 (the GOAL gate of `spec/archive-spec-plumbing/`): `archive-spec-plumbing` ships archive
+  sources read-only: every mutating engine call over an archive source fails `EROFS`. The cycle that
+  first lets a write reach an archive source lifts that refusal and settles where a direct-update
+  archive's marker lives (`spec/archive-spec-plumbing/GOAL.md`, Clarification Q1, the write case);
+  while writes are refused an archive source carries no marker of its own.
+- 2026-12-17 (`spec/archive-spec-plumbing/`, review cycle 2): the index is guarded now, the re-pack is
+  not. `ArchiveTier.index` builds under a tier-local lock with a re-check inside, `_build_maps` publishes
+  the member and children maps as one pair in one assignment, and `reindex` takes the same lock, so no
+  reader sees one map without the other and the first lookups of a mount scan the archive once. Two
+  `put`s still each take the same member set from the index and re-pack, so the lost member above
+  stands, and so does the lock this seed adds. That lock has to be taken outside the index lock:
+  `_repack` ends in `reindex`.
+- 2026-12-17 (`spec/archive-spec-plumbing/`, review cycle 3): a re-pack can hand a concurrent reader
+  wrong bytes. With one thread `put`ting a member of a TAR source whose length alternates, so that the
+  next member's data offset moves, and four threads reading that next member at the tier, 3,543 of 6,151
+  reads returned bytes of the right length that were not the member's under 3.15, and 1,918 of 5,333
+  under 3.15t. The tree before the round that added the index lock measured the same. Listings stayed
+  right, and so did every read of a ZIP source. By the code, a reader that took the index before the
+  re-pack reads at the offset that index recorded, in the archive the re-pack has already put in place;
+  `reindex` publishes the new maps only after that. The index lock does not cover it, and no acceptance
+  criterion above names it. Engine calls cannot reach it while every mutating call over an archive
+  source fails `EROFS`; the cycle that lifts that refusal owns the property: a member read returns that
+  member's bytes from one archive, or fails. Measured by that cycle's third review
+  (`probe_reindex_readers_r3.py`, in its git-ignored evidence).
+- 2026-12-17 (`spec/archive-spec-plumbing/`, review cycle 3): one source lookup runs inside a
+  transaction. The rename replay's `source.stat` in `_execute_namespace_locked`
+  (`engine/overlay.py:1388`) runs inside a `db.transaction()`. While every mutating call over an
+  archive source fails `EROFS`, it cannot run over an archive source. This seed's cycle, which lifts
+  that refusal, has to move that lookup out of the transaction, since inside it the SQLite write lock
+  would be taken before the archive index lock (`AGENTS.md` § 10).
 - Found by: the invariant audit run during the software-factory port (2026-08-22) — the
   tier-invariants and state-invariants briefs.

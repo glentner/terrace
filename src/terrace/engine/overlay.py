@@ -5,7 +5,7 @@
 
 # Type annotations
 from __future__ import annotations
-from typing import Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, NoReturn, Optional, Tuple
 
 # Standard libs
 import io
@@ -31,7 +31,7 @@ from terrace.state.lifecycle import Lifecycle, MarkerStatus
 from terrace.state.registry import TierRegistry
 from terrace.tier.protocol import Tier, TierStat, FileMeta
 from terrace.tier.posix import PosixTier
-from terrace.tier.spec import OverlaySpec
+from terrace.tier.spec import OverlaySpec, ARCHIVE_TYPES
 from terrace.engine.locks import LockRegistry
 from terrace.engine.transfer import TransferPool, materialize_dirs
 
@@ -95,6 +95,17 @@ class OverlayEngine:
         self.locks = LockRegistry()
         self.tiers: Dict[str, Tier] = {}
         self.started = False
+        # An archive source is served read-only: every call that would change an entry's name, bytes or metadata
+        # raises EROFS before it takes a lock or admits anything, so nothing is queued or marked dirty and no replay
+        # ever re-packs the archive. Set once here and never changed.
+        self.read_only = spec.source.type in ARCHIVE_TYPES
+        # A directory a promotion makes on a stage carries owner read, write and search besides the mode the catalog
+        # records, over an archive source: an archive of a read-only tree records its directories `0o555`, and with
+        # those exact bits on the stage nothing could be renamed into one, so every member below it would fail EACCES
+        # for a user who is not root. The catalog keeps the archive's mode, which is what `getattr` reports. Read is
+        # added so `PosixTier.usage` can walk the directory. Other sources keep exact bits:
+        # issues/source-directory-mode.md.
+        self._stage_dir_owner = stat.S_IRWXU if self.read_only else 0
         # `_handles_mutex` guards the open-handle table, each handle's `marked_dirty` and `changing`, and the hop
         # records in `_hops`. A hop has a record from the moment its copy first looks at the holder until the hop
         # decides, keyed by (entry id, holder tier); its value says a change to the holder's bytes met the hop.
@@ -143,6 +154,20 @@ class OverlayEngine:
                 record, status = self.registry.attach_tier(
                     tier, position=position, type=tier_spec.type, role=tier_spec.role,
                     scope=tier_spec.scope, uuid=self.overlay.uuid, now=now)
+            elif tier_spec.type in ARCHIVE_TYPES:
+                from terrace.tier.archive import ArchiveTier, inner_location, bundle_path   # lazy, like S3
+                inner = inner_location(tier_spec.location)
+                signature = inner.signature()
+                if signature is None:
+                    raise EngineError(f'Source archive does not exist: {inner.identity}')
+                bundle = None
+                if tier_spec.type == 'tar.gz':                   # the bundle sits in the durable tier below
+                    bundle = bundle_path(Path(self.spec.tiers[position + 1].path), tier_spec.name)
+                tier = ArchiveTier(tier_spec.name, inner, self.db, tier_spec.type, bundle=bundle,
+                                   max_frequency=tier_spec.max_frequency)
+                record, status = self.registry.enlist(
+                    tier_spec.name, position=position, type=tier_spec.type, role=tier_spec.role,
+                    scope=tier_spec.scope, meta={'location': inner.identity, 'signature': list(signature)})
             else:
                 root = Path(tier_spec.path)
                 if tier_spec.role == 'source':
@@ -157,6 +182,8 @@ class OverlayEngine:
             if status is not MarkerStatus.OK:
                 raise EngineError(f'Tier {tier_spec.name!r} marker is {status.value} — audit required')
             self.tiers[tier_spec.name] = tier
+        if self.spec.source.type == 'tar.gz':
+            self._stage_bundle()
         if self.catalog.get('/') is None:
             stat = self.source.stat(PurePosixPath('/'))
             self.catalog.add('/', 'dir', mode=stat.mode if stat.mode is not None else 0o755,
@@ -164,6 +191,40 @@ class OverlayEngine:
                              ctime=stat.ctime or stat.mtime, atime=stat.atime or stat.mtime, source_path='/')
         self.started = True
         log.info(f'Engine started (overlay={self.spec.name}, tiers={len(self.tiers)})')
+
+    def _stage_bundle(self) -> None:
+        """
+        Pull a tar.gz source's bundle into the durable tier below it when absent: journaled, and counted there as one
+        file in the confirm's transaction. A pending pull of the same bundle (one that may have landed and lost its
+        count to a crash before its confirm) is settled first, counting the bundle if it is there. A bundle already
+        present was counted by the start that pulled it, so nothing is journaled or counted for it again.
+        """
+        source = self.source
+        durable = self.spec.tiers[1].name
+        bundle = source.bundle
+        detail = {'kind': 'bundle', 'bundle': str(bundle), 'source': source.name}
+        for earlier in self.journal.pending(durable):
+            if earlier.action == 'promote' and earlier.entry is None and earlier.detail == detail:
+                with self.db.transaction():
+                    if bundle.is_file():
+                        self.registry.adjust_usage(durable, bytes=bundle.stat().st_size, files=1)
+                        self.journal.confirm(earlier)
+                    else:
+                        self.journal.rollback(earlier)
+                log.info(f'Settled an interrupted bundle pull (bundle={bundle}, tier={durable})')
+        if bundle.is_file():
+            return
+        intent = self.journal.begin('promote', durable, now=self.clock(), detail=detail)
+        try:
+            created = source.stage()
+        except BaseException:
+            self.journal.rollback(intent)
+            raise
+        with self.db.transaction():
+            self.journal.confirm(intent)
+            if created:
+                self.registry.adjust_usage(durable, bytes=bundle.stat().st_size, files=1)
+        log.debug(f'Staged bundle (bundle={bundle}, tier={durable}, created={created})')
 
     def stop(self, state: str = 'clean') -> None:
         """Stop transfers and settle the lifecycle flag ('clean' or 'detached')."""
@@ -195,6 +256,16 @@ class OverlayEngine:
         names = [tier.name for tier in self.spec.tiers]
         position = names.index(name)
         return None if position == 0 else self.tiers[names[position - 1]]
+
+    @staticmethod
+    def _refuse(path: Optional[str]) -> NoReturn:
+        """Refuse a change over a read-only source with EROFS, naming `path`."""
+        raise OSError(errno.EROFS, os.strerror(errno.EROFS), path)
+
+    def _handle_path(self, handle: Handle) -> Optional[str]:
+        """The path of the entry `handle` serves, or None once its row is gone."""
+        entry = self.catalog.by_id(handle.entry_id)
+        return None if entry is None else entry.path
 
     @staticmethod
     def _passthrough(tier: Tier) -> bool:
@@ -367,6 +438,8 @@ class OverlayEngine:
 
     def mkdir(self, path: str, mode: int = 0o755, *, uid: Optional[int] = None, gid: Optional[int] = None) -> Entry:
         """Create a directory: durable in the catalog now, on the source via the queue."""
+        if self.read_only:
+            self._refuse(path)
         path = normalize(path)
         with self.locks.hold(path):
             parent = self._require_parent(path)
@@ -390,6 +463,8 @@ class OverlayEngine:
         Create an empty file on the fastest eligible tier, dirty against its
         upstream boundary (metadata commits before this returns).
         """
+        if self.read_only:
+            self._refuse(path)
         path = normalize(path)
         with self.locks.hold(path):
             parent = self._require_parent(path)
@@ -429,6 +504,8 @@ class OverlayEngine:
 
     def unlink(self, path: str) -> None:
         """Remove a file or symlink: staging copies drop now, the source copy by tombstone + queue."""
+        if self.read_only:
+            self._refuse(path)
         path = normalize(path)
         with self.locks.hold(path):
             entry = self._ensure(path)
@@ -441,6 +518,8 @@ class OverlayEngine:
 
     def rmdir(self, path: str) -> None:
         """Remove an empty directory (empty means: catalog and source agree it is)."""
+        if self.read_only:
+            self._refuse(path)
         path = normalize(path)
         with self.locks.hold(path):
             entry = self._ensure(path)
@@ -466,6 +545,8 @@ class OverlayEngine:
         lookup under that lock and its recording, for a file below `old`; the
         staging copies move after the lock is released.
         """
+        if self.read_only:
+            self._refuse(old)
         old, new = normalize(old), normalize(new)
         if old == '/' or new == '/':
             raise OSError(errno.EBUSY, 'Cannot rename the overlay root')
@@ -655,6 +736,8 @@ class OverlayEngine:
         the fastest resident copy so a later content commit carries it. A `meta` op
         changes no bytes, so it never touches the residency dirty state.
         """
+        if self.read_only:
+            self._refuse(path)
         path = normalize(path)
         with self.locks.hold(path):
             entry = self._ensure(path)
@@ -703,7 +786,12 @@ class OverlayEngine:
         serves can raise `EngineError` (no resident copy), and an ancestor's round trip can hand back another entry's
         stage bytes. Nothing holds those off: the path lock covers `path` alone, not an ancestor, and the source lock is
         taken only for the lookup under it.
+
+        Over a read-only source, a write access mode or O_TRUNC is refused with EROFS before the lookup, so a write open
+        promotes nothing and leaves no handle; a read-only open is served as above.
         """
+        if self.read_only and ((flags & os.O_ACCMODE) != os.O_RDONLY or flags & os.O_TRUNC):
+            self._refuse(path)
         path = normalize(path)
         with self.locks.hold(path), self._watch() as watch:
             entry = self._ensure(path)
@@ -753,7 +841,8 @@ class OverlayEngine:
             with self._source_lock if on_source else contextlib.nullcontext():
                 current = self._lookup_again(entry, watch) if on_source else entry
                 self.transfers.copy(entry.path, self.tiers[fastest.tier], target, action='promote',
-                                    now=self.clock(), src_path=self._held_path(current, fastest.tier))
+                                    now=self.clock(), src_path=self._held_path(current, fastest.tier),
+                                    dir_owner=self._stage_dir_owner)
             return target.name
         return fastest.tier
 
@@ -819,6 +908,8 @@ class OverlayEngine:
         clean without it. Writes served directly by the source are write-through
         — nothing upstream to owe.
         """
+        if self.read_only:
+            self._refuse(self._handle_path(handle))
         with self._change(handle):
             count = os.pwrite(handle.fd, data, offset)
         handle.written = True
@@ -904,6 +995,8 @@ class OverlayEngine:
         stage copy the rename has already moved, goes on and records its cut. Neither lock holds that gap off: the
         path lock does not cover an ancestor, and the rename moves its stage copies without the source lock.
         """
+        if self.read_only:
+            self._refuse(path)
         path = normalize(path)
         if handle is not None:
             with self._change(handle):

@@ -5,7 +5,7 @@
 
 # Type annotations
 from __future__ import annotations
-from typing import TYPE_CHECKING, BinaryIO, Iterator, Optional, Protocol, Final, runtime_checkable
+from typing import TYPE_CHECKING, BinaryIO, Iterator, NamedTuple, Optional, Protocol, Final, runtime_checkable
 
 # Standard libs
 import io
@@ -18,6 +18,7 @@ import errno
 import shutil
 import tarfile
 import zipfile
+import threading
 from uuid import uuid4
 from pathlib import Path, PurePosixPath
 from dataclasses import dataclass, field, replace
@@ -26,6 +27,7 @@ from contextlib import contextmanager, AbstractContextManager
 # Internal libs
 from terrace.core.logging import Logger
 from terrace.core.units import Rate
+from terrace.state.journal import BUNDLE_DIR
 from terrace.state.lifecycle import MARKER_DIR
 from terrace.tier.protocol import TierStat, TierEntry, TierUsage, FileMeta
 
@@ -36,7 +38,7 @@ if TYPE_CHECKING:
 
 # Public interface
 __all__ = ['ArchiveTier', 'ArchiveMember', 'InnerLocation', 'PosixInnerLocation', 'S3InnerLocation',
-           'inner_location']
+           'inner_location', 'bundle_path']
 
 # Initialize logger
 log = Logger.with_name(__name__)
@@ -48,6 +50,10 @@ STAGED: Final[frozenset] = frozenset({'tar.gz'})   # compressed/remote: staged r
 TAR_MODES: Final[dict] = {'tar': 'r:', 'tar.gz': 'r:gz'}
 SYNTHETIC: Final[int] = -1                       # offset sentinel: a directory the archive never stored a header for
 ZIP_EPOCH: Final[int] = 315532800                # 1980-01-01 UTC — ZIP cannot represent timestamps before this
+DIR_MODE: Final[int] = 0o755                     # a directory the archive gives no mode for: searchable, so its
+                                                 # members can be promoted below it
+SPECIAL: Final[frozenset] = frozenset({stat.S_IFIFO, stat.S_IFCHR, stat.S_IFBLK, stat.S_IFSOCK})
+                                                 # file types an archive may record and v1 does not serve
 
 
 @runtime_checkable
@@ -159,6 +165,20 @@ class S3InnerLocation:
         obstore.put(self.store, self.key, buffer.getvalue())
 
 
+def bundle_path(root: str | Path, source: str) -> Path:
+    """
+    Where a staged bundle of the source tier `source` lives under the durable tier's `root`; no disk access.
+
+    The tier name becomes a file name, so a name that would put the bundle anywhere but directly in the bundle
+    directory, or give it a dot name `PosixTier.usage` does not count, is refused with `ValueError`.
+    """
+    bundles = Path(root) / MARKER_DIR / BUNDLE_DIR
+    path = bundles / f'{source}.tar'
+    if path.parent != bundles or path.name.startswith('.') or '\0' in source:
+        raise ValueError(f'Tier name {source!r} cannot name a bundle file in {bundles}')
+    return path
+
+
 def inner_location(location: LocationSpec) -> InnerLocation:
     """Select and build the `InnerLocation` an archive tier layers over from a parsed `location` spec."""
     if location.type == 's3':
@@ -176,7 +196,7 @@ class ArchiveMember:
     size: int
     mtime: float
     mode: Optional[int]
-    extra: dict = field(default_factory=dict)    # format-specific: {'name': <archive member name>, 'target': <symlink>}
+    extra: dict = field(default_factory=dict)    # {'name': <member name>, 'target': <symlink>, 'sparse': <TAR sparse>}
 
 
 @dataclass(frozen=True)
@@ -190,6 +210,13 @@ class _WriteSpec:
     target: Optional[str] = None                 # symlink target
     source_name: Optional[str] = None            # member name to copy bytes from in the current archive
     content: Optional[bytes] = None              # new bytes for a put/replaced member
+
+
+class _Maps(NamedTuple):
+    """The member map and the children map of one index build, published together."""
+
+    members: dict[str, ArchiveMember]            # overlay-absolute path -> member
+    children: dict[str, list[str]]               # directory path -> its members' paths
 
 
 def _zip_mtime(date_time: tuple) -> float:
@@ -218,12 +245,13 @@ class ArchiveTier:
       temp+rename atomicity invariant holds and the archive stays compact (compaction implicit;
       no tombstones).
 
-    * **Staged re-sync** (`tar.gz`): the working copy is an uncompressed `.tar` on a durable
-      staging path (the tier below the source). On first access the source archive is pulled
-      and decompressed once into that `.tar`; all member ops then run against it exactly as in
-      direct-update, and `resync` reconstructs the archive by recompressing the working `.tar`
-      and atomically pushing it to the source, rate-limited by `max_frequency` (forced at
-      drain/commit). This bounds source I/O to periodic pushes rather than per-write uploads.
+    * **Staged re-sync** (`tar.gz`): the working copy is an uncompressed `.tar`, the bundle, at a
+      path inside the durable tier below the source (`bundle_path`). `stage` pulls and decompresses
+      the source archive once into that `.tar` (the engine calls it at start); all member ops then
+      run against it exactly as in direct-update, and `resync` reconstructs the archive by
+      recompressing the working `.tar` and atomically pushing it to the source, rate-limited by
+      `max_frequency` (forced at drain/commit). This bounds source I/O to periodic pushes rather
+      than per-write uploads.
 
     Either way the member index is cached in `archive_index` (keyed by tier name), so a remount
     reuses it; TAR members carry their data-block offset for in-place seek reads; ancestor
@@ -233,26 +261,26 @@ class ArchiveTier:
     """
 
     def __init__(self, name: str, inner: InnerLocation, db: Database, fmt: str, *,
-                 staging: Optional[str | Path] = None, max_frequency: Optional[Rate] = None) -> None:
-        """Initialize over `inner`; `tar.gz` is staged re-sync and requires a `staging` working path."""
+                 bundle: Optional[str | Path] = None, max_frequency: Optional[Rate] = None) -> None:
+        """Initialize over `inner`; `tar.gz` is staged re-sync and requires a `bundle` path for its working `.tar`."""
         if fmt not in FORMATS:
             raise ValueError(f'Unsupported archive format: {fmt!r} (expected one of {", ".join(sorted(FORMATS))})')
-        if fmt in STAGED and staging is None:
-            raise ValueError(f'A {fmt} (staged re-sync) archive requires a `staging` working path')
+        if fmt in STAGED and bundle is None:
+            raise ValueError(f'A {fmt} (staged re-sync) archive requires a `bundle` path')
         self.name = name
         self.inner = inner
         self.db = db
         self.fmt = fmt
-        self.staging = Path(staging) if staging is not None else None
+        self.bundle = Path(bundle) if bundle is not None else None
         self.max_frequency = max_frequency
         self._staged = fmt in STAGED
         # Member ops act on the working location: the source itself for direct-update, or the
-        # uncompressed staging `.tar` for staged re-sync (source touched only on populate/resync).
-        self._loc: InnerLocation = PosixInnerLocation(self.staging) if self._staged else inner
+        # uncompressed bundle `.tar` for staged re-sync (source touched only on populate/resync).
+        self._loc: InnerLocation = PosixInnerLocation(self.bundle) if self._staged else inner
         self._loc_fmt = 'tar' if self._staged else fmt
         self._last_resync: Optional[float] = None
-        self._members: Optional[dict[str, ArchiveMember]] = None
-        self._children: Optional[dict[str, list[str]]] = None
+        self._maps: Optional[_Maps] = None
+        self._index_lock = threading.Lock()
 
     # -- path helpers -----------------------------------------------------------------------------------------------
 
@@ -287,32 +315,44 @@ class ArchiveTier:
 
     # -- indexing ---------------------------------------------------------------------------------------------------
 
-    def index(self) -> None:
-        """Ensure the member map is loaded: populate a staged working copy, then load or build the index."""
-        if self._members is not None:
-            return
-        created = self._populate() if self._staged else False
-        cached = [] if created else self._load_cache()
-        if not cached:
-            cached = self._scan()
-            self._persist(cached)
-            log.debug(f'Indexed archive {self._loc.identity} ({len(cached)} members, tier={self.name})')
-        self._build_maps(cached)
+    def index(self) -> _Maps:
+        """
+        The member and children maps, built once: populate a staged working copy, then load or build the index.
+
+        The first lookups of a mount can arrive on several threads at once. One builds under the index lock while
+        the others wait for it and take its maps, so the archive is scanned and its cache written once, and no
+        caller sees one map without the other. The build writes the cache under the index lock, so the SQLite
+        write lock is taken inside it and never the other way round; it takes no other lock.
+        """
+        maps = self._maps
+        if maps is not None:
+            return maps
+        with self._index_lock:
+            if self._maps is None:
+                created = self._populate() if self._staged else False
+                cached = [] if created else self._load_cache()
+                if not cached:
+                    cached = self._scan()
+                    self._persist(cached)
+                    log.debug(f'Indexed archive {self._loc.identity} ({len(cached)} members, tier={self.name})')
+                self._build_maps(cached)
+            return self._maps
 
     def reindex(self) -> None:
-        """Rescan the working archive and replace the cache — used after a re-pack or a re-populate."""
-        members = self._scan()
-        self._persist(members)
-        self._build_maps(members)
+        """Rescan the working archive and replace the cache, under the index lock — used after a re-pack."""
+        with self._index_lock:
+            members = self._scan()
+            self._persist(members)
+            self._build_maps(members)
         log.debug(f'Reindexed archive {self._loc.identity} ({len(members)} members, tier={self.name})')
 
     def _build_maps(self, members: list[ArchiveMember]) -> None:
-        """Populate the in-memory member and children maps from an index."""
-        self._members = {member.member: member for member in members}
+        """Build the member and children maps from an index, and publish both in one assignment."""
+        by_path = {member.member: member for member in members}
         children: dict[str, list[str]] = {}
         for member in members:
             children.setdefault(str(PurePosixPath(member.member).parent), []).append(member.member)
-        self._children = children
+        self._maps = _Maps(by_path, children)
 
     def _load_cache(self) -> list[ArchiveMember]:
         """Read the cached member index for this tier from `archive_index`."""
@@ -341,8 +381,12 @@ class ArchiveTier:
         return self._with_ancestors(raw)
 
     def _scan_zip(self, handle: BinaryIO) -> list[ArchiveMember]:
-        """Index a ZIP from its central directory (offset is each member's local-header offset)."""
-        members: list[ArchiveMember] = []
+        """
+        Index a ZIP from its central directory (offset is each member's local-header offset). A later member
+        of a name supersedes an earlier one, as `zipfile` reads it by name. An entry whose unix mode records a
+        FIFO, a device or a socket is skipped, as the TAR scan skips its special members.
+        """
+        members: dict[str, ArchiveMember] = {}
         with zipfile.ZipFile(handle) as archive:
             for info in archive.infolist():
                 pure = self._member_path(info.filename)
@@ -355,35 +399,57 @@ class ArchiveTier:
                 elif unix_mode and stat.S_ISLNK(unix_mode):
                     kind, size, mode = 'symlink', info.file_size, stat.S_IMODE(unix_mode)
                     extra['target'] = archive.read(info).decode('utf-8', 'surrogateescape')
+                elif stat.S_IFMT(unix_mode) in SPECIAL:
+                    continue                     # devices, fifos, sockets: special files are out of scope for v1
                 else:
                     kind, size = 'file', info.file_size
                     mode = stat.S_IMODE(unix_mode) if unix_mode else None
-                members.append(ArchiveMember(member=str(pure), kind=kind, offset=info.header_offset,
-                                             size=size, mtime=_zip_mtime(info.date_time), mode=mode, extra=extra))
-        return members
+                members.pop(str(pure), None)
+                members[str(pure)] = ArchiveMember(member=str(pure), kind=kind, offset=info.header_offset, size=size,
+                                                   mtime=_zip_mtime(info.date_time), mode=mode, extra=extra)
+        return list(members.values())
 
     def _scan_tar(self, handle: BinaryIO) -> list[ArchiveMember]:
-        """Index a TAR by one sequential scan (offset is each member's data-block offset, for in-place reads)."""
-        members: list[ArchiveMember] = []
+        """
+        Index a TAR by one sequential scan (offset is each member's data-block offset, for in-place reads).
+
+        A later member of a name supersedes an earlier one, as extraction does. A hard link is a regular file
+        over its target's data: the latest member of the target's name indexed before it. A sparse member is
+        marked, because its stored data is not its bytes; it is read through `tarfile`.
+        """
+        members: dict[str, ArchiveMember] = {}
         with tarfile.open(fileobj=handle, mode=TAR_MODES[self._loc_fmt]) as archive:
             for info in archive.getmembers():
                 pure = self._member_path(info.name)
                 if pure is None:
                     continue
                 extra = {'name': info.name}
+                offset = info.offset_data
                 if info.isdir():
                     kind, size = 'dir', 0
                 elif info.issym():
                     kind, size = 'symlink', 0
                     extra['target'] = info.linkname
+                elif info.islnk():
+                    target = self._member_path(info.linkname)
+                    found = None if target is None else members.get(str(target))
+                    if found is None or found.kind != 'file':
+                        continue                 # a link to nothing this index serves
+                    kind, size, offset = 'file', found.size, found.offset
+                    if found.extra.get('sparse'):
+                        extra['sparse'] = True
+                elif info.issparse():
+                    kind, size = 'file', info.size
+                    extra['sparse'] = True
                 elif info.isreg():
                     kind, size = 'file', info.size
                 else:
-                    continue                     # devices, fifos, hard links: out of scope for v1
-                members.append(ArchiveMember(member=str(pure), kind=kind, offset=info.offset_data,
-                                             size=size, mtime=float(info.mtime), mode=stat.S_IMODE(info.mode),
-                                             extra=extra))
-        return members
+                    continue                     # devices, fifos: special files are out of scope for v1
+                members.pop(str(pure), None)
+                members[str(pure)] = ArchiveMember(member=str(pure), kind=kind, offset=offset, size=size,
+                                                   mtime=float(info.mtime), mode=stat.S_IMODE(info.mode),
+                                                   extra=extra)
+        return list(members.values())
 
     @staticmethod
     def _with_ancestors(members: list[ArchiveMember]) -> list[ArchiveMember]:
@@ -400,14 +466,50 @@ class ArchiveTier:
         return members + synthetic
 
     def _extract(self, member: ArchiveMember) -> bytes:
-        """Read a file member's whole content: seek to the data offset for TAR, by name for ZIP."""
+        """
+        Read a file member's whole content: seek to the data offset for TAR, by name for ZIP. A sparse TAR
+        member is found by its data offset and read through `tarfile`, which fills its holes.
+        """
         if self._loc_fmt == 'zip':
             with self._loc.open_read() as handle:
                 with zipfile.ZipFile(handle) as archive:
                     return archive.read(member.extra['name'])
+        if member.extra.get('sparse'):
+            with self._loc.open_read() as handle:
+                with tarfile.open(fileobj=handle, mode=TAR_MODES[self._loc_fmt]) as archive:
+                    for info in archive:
+                        if info.isreg() and info.offset_data == member.offset:
+                            return archive.extractfile(info).read()
+            raise FileNotFoundError(errno.ENOENT, 'No such file or directory', member.member)
         with self._loc.open_read() as handle:                # uncompressed TAR: in-place offset read
             handle.seek(member.offset)
             return handle.read(member.size)
+
+    def _member_bytes(self, member: ArchiveMember, pure: PurePosixPath) -> bytes:
+        """
+        A file member's whole content, or `OSError` EIO naming the member.
+
+        The stdlib decoders fail a damaged member with their own exceptions (`BadZipFile` on a bad CRC or header,
+        `RuntimeError` when encrypted, `zlib.error` and `LZMAError` on a broken stream, `NotImplementedError` on an
+        unknown method, `KeyError` for a name gone from a rewritten archive, `tarfile.ReadError` on a short sparse
+        member), and bzip2 with an `OSError` that has no errno. The engine API admits only an `OSError` with an errno
+        (the FUSE adapter returns it as is), so each becomes EIO here. An in-place read that comes back shorter than
+        the indexed size is a truncated archive and fails the same way, rather than promoting part of the member.
+        """
+        try:
+            data = self._extract(member)
+        except OSError as error:
+            if isinstance(error.errno, int) and error.errno > 0:
+                raise
+            raise OSError(errno.EIO, f'Cannot read archive member: {error}', str(pure)) from error
+        except Exception as error:
+            kind = type(error).__qualname__ if type(error).__module__ == 'builtins' \
+                else f'{type(error).__module__}.{type(error).__qualname__}'
+            raise OSError(errno.EIO, f'Cannot read archive member: {kind}: {error}', str(pure)) from error
+        if len(data) != member.size:
+            raise OSError(errno.EIO, f'Archive member is {len(data)} bytes where its index has {member.size}',
+                          str(pure))
+        return data
 
     # -- staged re-sync ---------------------------------------------------------------------------------------------
 
@@ -423,6 +525,10 @@ class ArchiveTier:
                     shutil.copyfileobj(decompressed, out)
         log.debug(f'Populated staging {self._loc.identity} from {self.inner.identity} (tier={self.name})')
         return True
+
+    def stage(self) -> bool:
+        """Pull the bundle of a staged tier if it is absent; True only when this call created it."""
+        return self._populate() if self._staged else False
 
     def resync(self, now: float, *, force: bool = False) -> bool:
         """
@@ -453,49 +559,50 @@ class ArchiveTier:
     # -- read-only Tier contract ------------------------------------------------------------------------------------
 
     def _stat_of(self, member: ArchiveMember) -> TierStat:
-        """Map an indexed member onto a TierStat."""
+        """Map an indexed member onto a TierStat; a directory with no mode (synthesized, or a ZIP entry) is 0o755."""
+        mode = DIR_MODE if member.kind == 'dir' and member.mode is None else member.mode
         return TierStat(kind=member.kind, size=member.size, mtime=member.mtime,
-                        mode=member.mode, target=member.extra.get('target'))
+                        mode=mode, target=member.extra.get('target'))
 
     def stat(self, path: PurePosixPath) -> Optional[TierStat]:
         """Metadata for `path`, or None when missing; the root is always a directory."""
-        self.index()
+        members = self.index().members
         pure = self._pure(path)
         if pure == ROOT:
             return TierStat(kind='dir', size=0, mtime=0.0)
         if self._internal(pure):
             return None
-        member = self._members.get(str(pure))
+        member = members.get(str(pure))
         return None if member is None else self._stat_of(member)
 
     def list(self, path: PurePosixPath) -> Iterator[TierEntry]:
         """Entries of the directory at `path`, name-sorted, excluding managed internals."""
-        self.index()
+        members, children = self.index()
         pure = self._pure(path)
         if pure != ROOT:
-            member = self._members.get(str(pure))
+            member = members.get(str(pure))
             if member is None:
                 raise FileNotFoundError(errno.ENOENT, 'No such file or directory', str(pure))
             if member.kind != 'dir':
                 raise NotADirectoryError(errno.ENOTDIR, 'Not a directory', str(pure))
-        for child in sorted(self._children.get(str(pure), [])):
-            member = self._members[child]
+        for child in sorted(children.get(str(pure), [])):
+            member = members[child]
             yield TierEntry(name=PurePosixPath(child).name, kind=member.kind, stat=self._stat_of(member))
 
     def read(self, path: PurePosixPath, offset: int = 0, size: int = -1) -> bytes:
         """Bytes of the file at `path`; the whole member is extracted, then offset/size is applied."""
-        self.index()
+        members = self.index().members
         pure = self._pure(path)
         if self._internal(pure):
             raise FileNotFoundError(errno.ENOENT, 'No such file or directory', str(pure))
-        member = self._members.get(str(pure))
+        member = members.get(str(pure))
         if member is None:
             raise FileNotFoundError(errno.ENOENT, 'No such file or directory', str(pure))
         if member.kind == 'dir':
             raise IsADirectoryError(errno.EISDIR, 'Is a directory', str(pure))
         if member.kind == 'symlink':
             raise OSError(errno.EINVAL, 'Cannot read a symlink as a file', str(pure))
-        data = self._extract(member)
+        data = self._member_bytes(member, pure)
         if size < 0:
             return data[offset:] if offset else data
         return data[offset:offset + size]
@@ -506,9 +613,8 @@ class ArchiveTier:
 
     def usage(self) -> TierUsage:
         """Stored totals from the index: summed file sizes and file count."""
-        self.index()
         total = count = 0
-        for member in self._members.values():
+        for member in self.index().members.values():
             if member.kind == 'file':
                 total += member.size
                 count += 1
@@ -519,7 +625,7 @@ class ArchiveTier:
     def _current_specs(self) -> list[_WriteSpec]:
         """Write specs for the current live members (synthetic ancestor dirs are re-derived on reindex)."""
         specs: list[_WriteSpec] = []
-        for member in self._members.values():
+        for member in self.index().members.values():
             if member.kind == 'dir' and member.offset == SYNTHETIC:
                 continue
             specs.append(_WriteSpec(path=member.member, kind=member.kind, mode=member.mode, mtime=member.mtime,
@@ -596,10 +702,10 @@ class ArchiveTier:
 
     def set_meta(self, path: PurePosixPath, meta: FileMeta) -> None:
         """Apply mode/mtime to the existing member at `path` (content preserved); ownership is not retained."""
-        self.index()
+        members = self.index().members
         pure = self._pure(path)
         self._guard(pure)
-        if str(pure) not in self._members:
+        if str(pure) not in members:
             raise FileNotFoundError(errno.ENOENT, 'No such file or directory', str(pure))
         specs = [replace(spec, mode=meta.mode if meta.mode is not None else spec.mode,
                          mtime=meta.mtime if meta.mtime is not None else spec.mtime)
@@ -610,10 +716,10 @@ class ArchiveTier:
 
     def delete(self, path: PurePosixPath) -> None:
         """Remove the file at `path`; idempotent (a committed unlink re-run never fails)."""
-        self.index()
+        members = self.index().members
         pure = self._pure(path)
         self._guard(pure)
-        member = self._members.get(str(pure))
+        member = members.get(str(pure))
         if member is None:
             return
         if member.kind == 'dir':
@@ -624,17 +730,17 @@ class ArchiveTier:
     def mkdir(self, path: PurePosixPath, mode: int = 0o777, *,
               uid: Optional[int] = None, gid: Optional[int] = None) -> None:
         """Create the directory at `path`; the parent must exist. `uid` and `gid` are accepted and ignored."""
-        self.index()
+        members = self.index().members
         pure = self._pure(path)
         self._guard(pure)
         parent = str(pure.parent)
         if parent != '/':
-            holder = self._members.get(parent)
+            holder = members.get(parent)
             if holder is None:
                 raise FileNotFoundError(errno.ENOENT, 'No such file or directory', parent)
             if holder.kind != 'dir':
                 raise NotADirectoryError(errno.ENOTDIR, 'Not a directory', parent)
-        if str(pure) in self._members:
+        if str(pure) in members:
             raise FileExistsError(errno.EEXIST, 'File exists', str(pure))
         specs = self._current_specs()
         specs.append(_WriteSpec(path=str(pure), kind='dir', mode=stat.S_IMODE(mode), mtime=0.0))
@@ -643,32 +749,32 @@ class ArchiveTier:
 
     def rmdir(self, path: PurePosixPath) -> None:
         """Remove the directory at `path`; it must exist and be empty."""
-        self.index()
+        members, children = self.index()
         pure = self._pure(path)
         self._guard(pure)
-        member = self._members.get(str(pure))
+        member = members.get(str(pure))
         if member is None:
             raise FileNotFoundError(errno.ENOENT, 'No such file or directory', str(pure))
         if member.kind != 'dir':
             raise NotADirectoryError(errno.ENOTDIR, 'Not a directory', str(pure))
-        if self._children.get(str(pure)):
+        if children.get(str(pure)):
             raise OSError(errno.ENOTEMPTY, 'Directory not empty', str(pure))
         self._repack([spec for spec in self._current_specs() if spec.path != str(pure)])
         log.trace(f'Rmdir {pure} (tier={self.name})')
 
     def rename(self, old: PurePosixPath, new: PurePosixPath) -> None:
         """Move `old` to `new` (subtree for directories), replacing anything at `new`."""
-        self.index()
+        members = self.index().members
         pure_old, pure_new = self._pure(old), self._pure(new)
         self._guard(pure_old)
         self._guard(pure_new)
         old_s, new_s = str(pure_old), str(pure_new)
-        if old_s not in self._members:
+        if old_s not in members:
             raise FileNotFoundError(errno.ENOENT, 'No such file or directory', old_s)
         if new_s == old_s or new_s.startswith(old_s + '/'):
             raise OSError(errno.EINVAL, 'Cannot rename a path into its own subtree', new_s)
         prefix = old_s + '/'
-        drop = {new_s} | {path for path in self._members if path.startswith(new_s + '/')}
+        drop = {new_s} | {path for path in members if path.startswith(new_s + '/')}
         specs: list[_WriteSpec] = []
         for spec in self._current_specs():
             if spec.path == old_s or spec.path.startswith(prefix):

@@ -26,15 +26,18 @@ __all__ = ['TransferPool', 'materialize_dirs']
 log = Logger.with_name(__name__)
 
 
-def materialize_dirs(catalog: Catalog, tier: Tier, path: str) -> None:
-    """Create the missing ancestor directories of `path` on `tier`, with catalog modes."""
+def materialize_dirs(catalog: Catalog, tier: Tier, path: str, *, owner: int = 0) -> None:
+    """
+    Create the missing ancestor directories of `path` on `tier`, with catalog modes. `owner` bits are added to each
+    mode on the tier only; the catalog keeps its own.
+    """
     ancestors = PurePosixPath(normalize(path)).parents
     for ancestor in reversed(list(ancestors)):
         if ancestor == PurePosixPath('/') or tier.stat(ancestor) is not None:
             continue
         entry = catalog.get(str(ancestor))
         try:
-            tier.mkdir(ancestor, entry.mode if entry is not None else 0o777)
+            tier.mkdir(ancestor, (entry.mode if entry is not None else 0o777) | owner)
         except FileExistsError:
             pass
 
@@ -64,7 +67,7 @@ class TransferPool:
     def copy(self, path: str, source: Tier, dest: Tier, *,
              action: str, now: float, state: str = 'clean', src_path: Optional[str] = None,
              dest_path: Optional[str] = None, source_path: Optional[str] = None,
-             before_read: Optional[Callable[[], None]] = None) -> Residency:
+             before_read: Optional[Callable[[], None]] = None, dir_owner: int = 0) -> Residency:
         """
         Copy `path` whole from `source` to `dest` under an intent.
 
@@ -82,8 +85,9 @@ class TransferPool:
         first looks at `source` (the stat whose size and mtime the copy
         records), with no transaction open: a commit opens its record of the
         hop there, so a write that returned before that look is carried by the
-        copy and one that comes after is on the record. The caller holds the
-        lock.
+        copy and one that comes after is on the record. `dir_owner` bits are
+        added to the mode of each ancestor directory the copy creates on
+        `dest` (`materialize_dirs`). The caller holds the lock.
         """
         path = normalize(path)
         read_path = normalize(src_path) if src_path is not None else path
@@ -105,7 +109,7 @@ class TransferPool:
                             mode=entry.mode if entry is not None else stat.mode,
                             uid=entry.uid if entry is not None else stat.uid,
                             gid=entry.gid if entry is not None else stat.gid)
-            materialize_dirs(self.catalog, dest, write_path)
+            materialize_dirs(self.catalog, dest, write_path, owner=dir_owner)
             with source.open_read(PurePosixPath(read_path)) as stream:
                 dest.put(PurePosixPath(write_path), stream, meta=meta)
         except BaseException:
