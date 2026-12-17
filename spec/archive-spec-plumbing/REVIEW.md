@@ -180,3 +180,264 @@ The maintainer signed off the remediation as routed above, F1 to F4 and S1 to S4
 The human gate recorded under *Human-gate triggers* still holds until publish: a later clean cycle
 needs the maintainer's sign-off recorded here.
 
+
+## Review cycle 2 — changes-requested (2026-12-16)
+
+- **Reviewed commit:** `8cf2ae1a62a424190d5d302497d2950b38e66b26`  ·  **Base:** `origin/main`  ·  **Mode:** the
+  default, a fresh blind pass over the full spec-excluded diff, by a fresh subagent with no sight of
+  `PLAN.md`, `TECH.md`, `research/` or this file. The sequential fallback did not run.
+- **Contract:** one `GOAL.md` commit lands after the first build commit, `5a502cd`. It records the
+  maintainer's ruling on review 1's F2 as a dated R8 Clarification, and the maintainer signed it off.
+  The reviewer graded that `GOAL.md`.
+- **Human gate:** triggered again. G1 cites `tier/archive.py` `index`, which is on the
+  high-blast-radius table, and G2 and G3 cite `tier/archive.py`, which the short list gates whole
+  (§ Invariants → High-blast-radius paths). The cycle-1 trigger still holds too.
+
+Evidence is in the worktree's git-ignored `.local/review2/`: the reviewer's probes and logs at its
+top level, and the orchestrator's re-runs and routing probes in `orch/`.
+
+### Verification run
+
+- **Spec-held gates, run by the orchestrator before the reviewer launched** (`.local/review2/gates.log`):
+  - `uv sync` and `tools/lint.sh` pass: all five checks, SPDX on 91 files.
+  - `check_outcomes.py p5` gives `gate: p5 ok`:
+    - 110 of 110 named rows pass;
+    - the four frozen mutants are killed;
+    - stages: 2 pass and 7 xfail against their pins;
+    - the lane runs 992 passed and 7 xfailed (floor 946).
+    - The R10 test is collected and skips here.
+  - `remediation/review1.py all` gives `review1: all ok`:
+    - 45 rows pass;
+    - 35 listed mutants are killed, and 2 are ruled equivalent.
+  - These listed-mutant gates are evidence about their lists, not that the classes are closed.
+- **The profile's verify, run by the reviewer:** lint passes. `uv run pytest -n auto -m unit` gives
+  992 passed, 7 xfailed, 0 skipped and 0 failed. 999 unit and 20 integration tests are collected
+  (`verify-unit.log`, `verify-lint.log`).
+- **Drives:**
+  - `tools/temp_site.sh sh .local/review2/drive_cli.sh` drives the real CLI: the ZIP example loads
+    through to the mount-point check; `staging` and `sharded` are refused with their texts; a stage
+    symlinked into the source is refused (`drive_cli.log`).
+  - Engine probes use self-contained temporary sites: `probe_parser`, `probe_special_members`,
+    `probe_bundle_deleted`, `probe_index_interleave`, `probe_index_race` (with its wide variant) and
+    `probe_stage3`.
+- **R10:** ungraded. The host has no Linux `/dev/fuse`.
+- **Prior findings re-verified by the orchestrator** (Step 3.4, default mode), by re-running review
+  1's recorded probes from `.local/review1/` through `tools/temp_site.sh` at `8cf2ae1`. Logs are in
+  `.local/review2/orch/r1-*.log`.
+  - **F1 stays fixed** (`probe_escape`). A bad-CRC member and an encrypted member each fail `open`
+    with `OSError` errno 5 naming the member (`Cannot read archive member: zipfile.BadZipFile …`,
+    `… RuntimeError: File 'bad.txt' is encrypted …`). The source residency stays clean and no
+    intent is pending.
+  - **F2 stays fixed** (`probe_dirmode`, `probe_dirmode_after`). As a non-root user, a member below a
+    `0o555` directory reads the archive's bytes for zip, tar and tar.gz, as below `0o755`. `getattr`
+    keeps 555. No partial temp and no pending intent remain, and the counter equals the oracle.
+  - **F3 stays fixed** (`probe_edges` § A). The source names `.cold`, `a/b`, `../../escaped` and
+    `../../../outside` are all refused at parse (`Invalid tier name …`).
+  - **F4 is fixed.** The high-blast-radius table names `enlist`, `_stage_bundle`, `read_only` with
+    `_refuse` and the `EROFS` guards, `_stage_dir_owner`, `materialize_dirs` and `signature`
+    (`AGENTS.md:238-259`). The build commit records that the table diff landed on the maintainer's
+    approval.
+  - **S1 to S3 stay fixed:**
+    - `probe_s3loc`: a zip at `s3://b/p/a.zip` beside an S3 stage at `s3://b/p` is refused, naming
+      both.
+    - `probe_staging_holder`: the `staging` refusal says the stack has no shared POSIX stage tier
+      rather than naming an S3 tier.
+    - `probe_failed_pull`: the truncated gzip still raises `EOFError` at start, with no intent row,
+      zero counters and no bundle left.
+  - **S4** is held by the `review1.py` rows (C1-S4, 2 of 2) and its two mutants.
+
+### Requirement → evidence matrix
+
+| R-ID | Verified how (reviewer unless noted) | Status |
+|------|--------------------------------------|--------|
+| R1 | `probe_parser`: both non-sharded `PLAN.md` examples load as written, with type, `LocationSpec` and rate `Rate(count=4, period=86400.0)` carried; `sync` on zip and tar is refused naming the tier; the CLI drive loads the zip spec | ✅ |
+| R2 | `probe_parser` and the CLI drive: `staging` is refused naming the holder, or the missing one; `sharded = true` is refused naming `issues/sharded-archive-sources.md`, and stage 9 pins it | ✅ |
+| R3 | `probe_parser`: an archive at a stage position is refused naming the tier | ✅ |
+| R4 | `probe_parser`: refused with no stage tier, a node-scoped stage, an S3 stage, or a second shared tier; shared plus node loads | ✅ |
+| R5 | `probe_parser` and the CLI drive: a symlinked stage, an archive under a symlinked directory, and a symlinked state directory are each refused naming both; `test_symlinked_root_overlap_is_refused[stage]` | ✅ |
+| R6 | the unit rows for restart, moved archive and rewritten archive; `probe_bundle_deleted` second starts. G1 sits on the second-start path | ✅ (G1) |
+| R7 | unit `test_staged_bundle_*`; `probe_bundle_deleted` case B: one file, counted equals walked | ✅ |
+| R8 | `loop-stages.log`: stages 1 and 2 pass with no marker; the helper's spec has no `staging`; hard-link, sparse, duplicate and `0o555` rows pass. **G2** lists ZIP special members; **G3** is a surviving mutant on the TAR exclusion | ❌ (G2, G3) |
+| R9 | `test_archive_readonly.py`: 16 calls × 3 formats fail `EROFS` and the archive is unchanged | ✅ |
+| R10 | `tests/fuse/test_integration.py::test_zip_source_mount_readdir_lists_top_level_members` is collected and skips on this host | ungraded |
+| R11 | each listed `PLAN.md` and `AGENTS.md` passage is rewritten and its claims checked. **G4**: a stale measured figure. **G5**: wrong line anchors | ✅ (G4, G5) |
+
+No R-ID is met by a committed `spec/` artifact. R11's documents are in the graded diff, so the
+reviewer graded every row.
+
+Unmapped changes, none blocking:
+- `_refuse_unsafe_name` binds every tier name (F3's routing);
+- `sync` is refused on POSIX and S3 tiers too (S4's routing);
+- the new seed `issues/source-directory-mode.md`, its `ROADMAP.md` entry, and dated notes in six seeds.
+
+### Findings
+
+#### [CRITICAL/CONFIRMED] G1 — A first source lookup racing the index build raises `AttributeError` out of `readdir` (second of class: F1)
+- **Where:** `src/terrace/tier/archive.py:320-332` (`index`, `_build_maps`) and `:562` (`list`). It
+  is reached from `engine/overlay.py:378` (`_populate`, from `readdir` at `:429`) and from `_ensure`'s
+  `source.stat`.
+- **Failure scenario:**
+  - On a second start the catalog root already exists, so `start` never indexes the archive.
+  - `index()` returns early once `_members` is set, and `_build_maps` sets `_members` before it
+    builds `_children`. No lock covers the pair.
+  - A thread whose first source lookup arrives while another thread is inside `_build_maps` reads
+    `_children` as `None`. `readdir` then raises `AttributeError: 'NoneType' object has no attribute
+    'get'`, which is not an `OSError`.
+- **Evidence:** `probe_index_interleave.py` pauses thread A inside the real children loop. Its only
+  stand-in is the list `_load_cache` returns. Thread B's `readdir('/b')` raises the `AttributeError`,
+  and the traceback runs overlay.py:429 → :378 → archive.py:562 (`probe_index_interleave.log`). The
+  orchestrator re-ran it at `8cf2ae1` with the same result (`orch/rerun-probe_index_interleave.log`).
+- **Reach:**
+  - 14 natural trials under the GIL, with 8 to 32 staggered threads, did not hit it
+    (`probe_index_race*.log`).
+  - On the free-threaded build, a first-class target (§ 10), nothing serializes the window. That is
+    reasoned, not run.
+  - It loses no data. The call fails, and a retry after the build lists correctly.
+  - It is CONFIRMED by a forced interleaving of unchanged tree code, the same standard as the
+    single-thread injection behind § *Known open violations*' § 5/10 row.
+- **Touches:** § 11 (failures are `OSError` subclasses) and § 10 (free-threaded safety); R6's
+  second-start path.
+- **Second of class: F1.** Review 1's F1 was a non-`OSError` escaping the engine API over an archive
+  source, at a damaged member read. G1 is another origin of the same class, which F1's routing (map
+  at the member-read boundary) does not reach. By the foreman's gate it stops for a design ruling
+  before any remediation round (routing below).
+
+#### [MEDIUM/CONFIRMED] G2 — A ZIP entry with a special-file mode is listed and read as an empty file
+- **Where:** `src/terrace/tier/archive.py:371-380` (`_scan_zip`). Every entry that is neither a
+  directory nor a symlink becomes `'file'`.
+- **Failure scenario:** a ZIP whose entries carry unix modes for a FIFO (`0o010000`), a character
+  device (`0o020000`), a block device (`0o060000`) or a socket (`0o140000`). Each is listed at the
+  root as a regular file and reads `b''`. R8's PLAN-gate Clarification says device, FIFO and
+  character members are not listed. The TAR scan skips them.
+- **Evidence:** `probe_special_members.py` (`probe_special_members.log`). For ZIP, `readdir("/")`
+  lists blockdev, chardev, fifo and socket as `'file'`, and each reads `b''`. For TAR it lists only
+  `/regular.txt`. The orchestrator's re-run matches (`orch/rerun-probe_special_members.log`).
+- **Touches:** R8 and its Clarification on member names.
+
+#### [MEDIUM/CONFIRMED] G3 — The TAR special-member exclusion has no test (surviving mutant)
+- **Where:** `src/terrace/tier/archive.py:420-421` (`_scan_tar`).
+- **What survives:** replacing `elif info.isreg():` with
+  `elif info.isreg() or info.isfifo() or info.ischr() or info.isblk():` (`mutant-M1.diff`). The
+  archive tier, the engine archive files and the loop helper pass under it: 177 passed
+  (`mutant-M1.log`). One unrelated helper failure in the first parallel run passed 3 of 3 alone on the
+  clean tree (`helper-flake.log`). M1 was reverted, and `git diff --quiet` confirmed it.
+- **Why it is a finding:** a tar of a tree that holds a named pipe is ordinary input, and the mutant
+  breaks R8's Clarification on it. The code at HEAD is correct; a test is missing.
+- **Touches:** R8.
+
+#### [HIGH/CONFIRMED] G4 — `AGENTS.md` keeps a stale measured figure
+- **Where:** `AGENTS.md:943`, which says SPDX headers are carried by "all 88 `.py` files under
+  `src/`, `tests/` and `tools/`".
+- **Evidence:** `git ls-files` gives 91, after the three test modules this diff adds, and
+  `tools/lint.sh` prints `SPDX header pair on all 91 .py files` (`verify-lint.log`, `gates.log`). The
+  diff updated every other measured figure, and the reviewer checked each.
+- **Touches:** § Conventions (the same-commit rule: this file's measured figures have no other
+  owner).
+
+#### [LOW/CONFIRMED] G5 — `PLAN.md`'s new Decision-row anchors point at the wrong lines
+- **Where:** root `PLAN.md` § *What the tree does not yet do*, lines this diff changed (`:296`,
+  `:297`, `:301`).
+  - `_repack` is cited at `tier/archive.py:575`; it is at `:610`.
+  - Decision 7's stack rule is cited at `tier/spec.py:398`; that line is inside `_refuse_staging`, and
+    the rule is in `_validate_stack` (`:410`, message at `:432`).
+  - Decision 1 cites `engine/overlay.py:188`; that line is the root `stat`, and `_stage_bundle` is
+    called at `:186` and defined at `:195`.
+- **Evidence:** `grep -n` on the three anchors and the definitions at `8cf2ae1`. The prose is
+  accurate.
+- **Touches:** R11.
+
+#### [LOW/CONFIRMED] G6 — A new seed note misstates what a deleted bundle does
+- **Where:** `issues/eviction-one-hop.md`, the 2026-11-28 note (`:132-133`). It says a bundle deleted
+  out of band during a mount "is pulled again by the adapter's `index()`, outside any intent, so the
+  re-pull is unjournaled and recounted".
+- **Evidence:** `probe_bundle_deleted.py` (`probe_bundle_deleted.log`):
+  - Deleted during a mount, after the first read: the bundle is not re-pulled. The next member read
+    fails `FileNotFoundError` naming the bundle path.
+  - Deleted before a second start touches the archive: re-pulled and counted once (counted 10247 =
+    walked 10247).
+  - Deleted between mounts: counted twice (20480 counted against 10240 walked). That is the case
+    `issues/audit-command.md`'s note describes correctly.
+- **Touches:** the rubric's seed rule (a seed that misstates the defect is a real finding).
+
+**Convention observation, not counted as a finding.** The diff adds four lines past § *Code style*'s
+120 characters: `src/terrace/tier/archive.py:240` (127), `tests/engine/test_archive_readonly.py:134`
+(121), `tests/engine/test_archive_source.py:4` (121) and `tests/fuse/test_adapter.py:78` (122).
+`tools/lint.sh`'s ruff selection does not check line length. This repo's § Conventions grades code
+style, while the rubric excludes style nits, so the maintainer decides; the routing fixes them with
+G4.
+
+**Checked and dropped:**
+- `sqlite3.OperationalError: database is locked` under 32-thread adoption is § 2's documented busy
+  timeout.
+- An archive tier declared `role = "source"` at position 2 gets the generic "Exactly one tier must
+  have role = source" text; this is reach.
+- Stage 3's new pin is accurate (`probe_stage3.log`).
+
+**Dropped as unexecuted:** the reviewer read from the code, but did not run, that a tar.gz pull over
+an S3 location holds the whole compressed object in memory at mount (`S3InnerLocation.open_read`).
+`S3InnerLocation` predates this diff, and the whole-object read is the class
+`issues/s3-tier-whole-object-reads.md` already owns (§ *Known open violations*, § 4), so nothing is
+filed here.
+
+**Conduct note.** The reviewer reports running `git show origin/main:<path>` on four source files, to
+compare line lengths against the base, which its prompt forbade. It read base-branch source only:
+nothing under `spec/`, no `PLAN.md` or `TECH.md`, and no commit body. Blindness to author intent is
+intact. The tree was clean at hand-back (`git status --porcelain` empty), the planted mutant was
+reverted, and the venv's sorted `uv pip freeze` matched before, mid-run and after.
+
+### Human-gate triggers
+
+**Triggered.**
+- G1 cites `tier/archive.py` `index` (on the high-blast-radius table) and reaches `engine/overlay.py`
+  `readdir`/`_populate` and `_ensure`.
+- G2 and G3 cite `tier/archive.py` `_scan_zip` and `_scan_tar`, which the short list gates as part of
+  `tier/archive.py`.
+- No remediation starts without the maintainer's sign-off. G1, as second of its class, also needs his
+  design ruling. The gate holds until publish.
+
+### Routing proposed to the maintainer (not yet ruled)
+
+**G1, two options side by side** (a second finding of one class).
+
+| | (a) The case-by-case fix | (b) The by-construction fix |
+|---|---|---|
+| **What** | `ArchiveTier` publishes its index atomically. `_build_maps` builds both maps in locals and assigns `_children` before `_members` (the field `index()` tests), or one tuple holds both. Either that, or `index()` takes a tier-local lock with a re-check inside, so one build runs and every caller waits for it. `reindex()` shares `_build_maps` and gets the same treatment. | One boundary for the whole engine API. Every VFS-operations method the adapter calls (17 today) runs through one wrapper. It re-raises an `OSError` unchanged and turns any other exception into `OSError(EIO)` naming the original, logged with its traceback, so no later origin can escape. |
+| **Closes** | G1's race and its wrong result. The class stays open: the next unmapped origin escapes again. | The class (§ 11) for every origin, present and future. It does not fix G1's behaviour: the racing `readdir` fails `EIO` on a valid directory instead of listing it, so (a) is still needed. |
+| **Pins** | A test that forces the interleave G1's probe uses (a pause between the two maps on a second start) and asserts that both `readdir` calls list their members. Mutants: publish `_members` first; drop the lock or the re-check; build in place. Run under 3.15 and 3.15t. | A test per engine-API method that injects a non-`OSError` below it and asserts `OSError` with `errno == EIO`. One additive mutant: remove a method from the wrapped set. |
+| **Cost** | About ten lines in `tier/archive.py` (high-blast-radius: `index`). | About 25 lines in `engine/overlay.py`. Probed in an exported copy at `8cf2ae1` (`orch/boundary_plant.py`, `orch/boundary-unit.log`): all 992 non-xfail unit tests pass under the wrapper, and G1's probe then gets `OSError: [Errno 5] AttributeError: …`. But it changes § 11's contract text and its § *Known open violations* row, and it sits across every high-blast-radius method of `overlay.py`. `EIO` also hides the specific defect from the caller, though the log keeps it. |
+| **Owner** | This cycle. | `issues/engine-error-mapping.md` already owns this boundary: its R3 says the VFS API shall raise only `OSError` subclasses, and its open question is a blanket mapping against per-site errnos. (b) is the blanket answer at the API edge, not at `EngineError`. That seed's R1, R2, R4 and R5 (the unlinked-write correctness gap and the errno for "no resident copy") stay design work that (b) does not settle. |
+
+**Recommendation for the ruling:** (a) in this cycle, with (b) carved out of
+`issues/engine-error-mapping.md`'s R3 as a `kind: refactor` seed. This cycle ships ahead of that seed,
+and the seed is ordered in `ROADMAP.md` ahead of `issues/archive-journaling-and-locking.md`, the
+cycle that lifts R9's refusal and widens the class. (b) is outside this GOAL's R-IDs: taking it here
+would need a GOAL ruling.
+
+**G2 and G3, one routing: the special-member ruling for both formats.** No member whose type is a
+FIFO, a character device, a block device or a socket is listed or served, whatever the format, as R8's
+Clarification says.
+- **Fix:** `_scan_zip` skips an entry whose unix mode's type bits are `S_IFIFO`, `S_IFCHR`, `S_IFBLK`
+  or `S_IFSOCK`, as `_scan_tar` skips its special members. Probed in an exported copy
+  (`orch/special_plant.py`, `orch/special-unit.log`): the ZIP listing is then `/regular.txt` alone,
+  the same as TAR, and all 992 non-xfail unit tests still pass, so no existing test pins the old
+  behaviour.
+- **Shapes to pin, through the engine API, for listing and lookup:**
+  - ZIP modes `0o010644` (FIFO), `0o020644` (char), `0o060644` (block) and `0o140644` (socket), plus
+    a regular `0o100644` and a mode-less entry, which stay files;
+  - TAR members of type FIFO, CHR and BLK (tar has no socket type), next to a regular member, for
+    both `tar` and `tar.gz`.
+- **Mutant family to sweep:** in `_scan_zip`, admitting each of the four type bits as a file, one
+  mutant per bit. In `_scan_tar`, admitting each of `isfifo`, `ischr` and `isblk`, one per predicate,
+  plus M1. Each mutant runs under every archive type the GOAL names.
+- **Consequence:** the new rows raise the unit and engine counts. `AGENTS.md`'s measured figures
+  (999 unit tests, 529 engine tests, 57 files under `tests/`) move in the same commit.
+
+**G4, G5, G6 and the convention observation: LOW and convention fixes in one commit.**
+- `AGENTS.md:943` reads 91. The figure is re-measured after G2 and G3's tests land: `git ls-files`
+  counts the `.py` files, and `tools/lint.sh` prints the SPDX count.
+- `PLAN.md`'s three anchors are re-anchored at the remediated tree (`_repack`, `_validate_stack`'s
+  stack rule, the `_stage_bundle` call).
+- `issues/eviction-one-hop.md`'s note is restated as `probe_bundle_deleted` measures it: no re-pull
+  within a mount (the read fails `FileNotFoundError`), and a re-pull at the next start counted once.
+  The double count between mounts stays with `issues/audit-command.md`.
+- The four over-long lines are wrapped to 120, if the maintainer counts them.

@@ -3,7 +3,7 @@ slug: archive-spec-plumbing
 title: Make archive sources reachable from a spec file
 kind: feature
 appetite: big
-status: in_review
+status: blocked
 branch: feature/archive-spec-plumbing
 base: main
 current_phase: done
@@ -74,10 +74,10 @@ phases:
   hill: uphill
   verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all
 review:
-  last_reviewed_commit: fcb11dcf47dd787c2cdd59ae2e5e2d16d913f499
+  last_reviewed_commit: 8cf2ae1a62a424190d5d302497d2950b38e66b26
   verdict: changes-requested
-  blocked_reason: 'review 1: F1-F3 CONFIRMED in high-blast paths; human gate'
-  cycle: 1
+  blocked_reason: 'review 2: G1 second of class F1 (design ruling); G1-G6 CONFIRMED; human gate'
+  cycle: 2
 ---
 
 # TECH.md — Make archive sources reachable from a spec file
