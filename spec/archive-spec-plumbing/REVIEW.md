@@ -775,3 +775,31 @@ code-review Step 6 the maintainer rules it, the orchestrator verifies it, and
   second of its class. So this is the maintainer's call, made explicitly, not a default.
   - If he rules the spot fix, the record should say H1's fix was ruled as a doc-only change under that
     exception.
+
+## Sign-off on review cycle 3 (2026-12-17)
+
+The maintainer ruled on review 3 on 2026-12-17.
+
+- **H1: the § 10 diff proposed above, with one sentence replaced.** In the new index-lock bullet, the
+  sentence "Nothing takes it inside `db.transaction()`." becomes:
+
+  > Nothing takes it inside `db.transaction()` today. One source lookup does sit inside a transaction, the rename replay's `source.stat` in `_execute_namespace_locked`, and it cannot run over an archive source while writes there are refused `EROFS`. The cycle that lifts the refusal has to move that lookup out of the transaction, since there it would take the SQLite write lock before the index lock.
+
+  The bullet is re-wrapped to the file's width. The same fact goes into
+  `issues/archive-journaling-and-locking.md` as a dated note.
+- **The lock lint, the by-construction option for H1's class: no seed.**
+- **G6: the proposed note is approved as shown.**
+- **The high-blast-radius row for `tier/archive.py`:** approved as proposed, adding `_build_maps` and
+  `reindex` with "and a torn index publish fails a mount's first lookups". It goes in the same commit.
+- **A ruled spot fix, no fourth review round.** H1 takes Step 6's exception as a doc-only change
+  whose text the maintainer approved; G6 is LOW. One convention commit holds exactly these texts. The
+  orchestrator verifies it: lint, `p5` and `ledger`, and both texts checked against their probes. The
+  orchestrator then records the approval as ruled.
+- **The human gate is signed off for publish, on three conditions:**
+  - the commit holds exactly these texts;
+  - the orchestrator's verification passes;
+  - CI is green on the head that is merged.
+
+  If any fails, publish stops with the verified commit.
+- **Long lines in Markdown:** § *Code style*'s 120 characters binds code. Markdown table rows and
+  entry lines are not counted.
