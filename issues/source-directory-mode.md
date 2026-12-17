@@ -12,9 +12,9 @@ lane: public
 
 ## Problem
 
-`_adopt` (`src/terrace/engine/overlay.py:349`) catalogs a source entry whose mode is `None` as `0o644`,
+`_adopt` (`src/terrace/engine/overlay.py:356`) catalogs a source entry whose mode is `None` as `0o644`,
 whatever its kind. A promotion then creates the file's ancestors on the stage with the cataloged mode
-(`materialize_dirs`, `src/terrace/engine/transfer.py:37`, through `PosixTier.mkdir`, which sets the exact
+(`materialize_dirs`, `src/terrace/engine/transfer.py:40`, through `PosixTier.mkdir`, which sets the exact
 bits, `src/terrace/tier/posix.py:192`). A stage directory of `0o644` cannot be searched, so the promotion
 of any file below it fails `EACCES` for a user who is not root.
 

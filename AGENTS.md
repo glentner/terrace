@@ -940,7 +940,7 @@ symbols, documented invariants, `PLAN.md` sections.
 
 Follows hypershell conventions (the author's house style):
 
-* `src/` layout; 120-character lines; SPDX headers on every module (all 88 `.py` files under `src/`,
+* `src/` layout; 120-character lines; SPDX headers on every module (all 91 `.py` files under `src/`,
   `tests/` and `tools/` carry them; `lint.sh` keeps it that way).
 * Module template:
 

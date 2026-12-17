@@ -3,15 +3,15 @@ slug: archive-spec-plumbing
 title: Make archive sources reachable from a spec file
 kind: feature
 appetite: big
-status: in_progress
+status: in_review
 branch: feature/archive-spec-plumbing
 base: main
-current_phase: P1
+current_phase: done
 last_updated: '2026-12-17'
 phases:
 - id: P1
   name: The engine serves a direct-update archive source, registered with no marker
-  status: in_progress
+  status: done
   satisfies:
   - R6
   - R8
@@ -22,7 +22,7 @@ phases:
   verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all && uv run python -I spec/archive-spec-plumbing/remediation/review2.py all
 - id: P2
   name: A tar.gz bundle is pulled into the durable tier, journaled and counted
-  status: in_progress
+  status: done
   satisfies:
   - R6
   - R7
@@ -63,7 +63,7 @@ phases:
   verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all
 - id: P5
   name: The mount test, the documents and the figures
-  status: in_progress
+  status: done
   satisfies:
   - R10
   - R11
@@ -274,6 +274,27 @@ lines in one convention commit.
   per ZIP type admitted as a file (C2-G2), one per `isfifo`, `ischr` and `isblk` admitted in
   `_scan_tar`, and review 2's M1, all three at once (C2-G3). The other types' rows pass under each, so no
   mutant reaches past its decision. Review 2 showed M1 surviving at `8cf2ae1` (`.local/review2/mutant-M1.log`).
+- **Figures.** The rows each fix adds move `AGENTS.md`'s counts in that fix's commit (the same-commit
+  rule, and G2's routing): 1015 unit tests, 1035 in all, 545 engine tests, 57 files under `tests/`.
+- **G4 to G6 and the long lines, one convention commit:** `AGENTS.md`'s SPDX figure reads 91, which
+  `git ls-files` and `tools/lint.sh` both count, unchanged by this round. `PLAN.md`'s anchors in the rows of
+  Decision 1, Decisions 2 and 3, and Decision 7 point at the `_stage_bundle` call (`engine/overlay.py:186`), `_repack`
+  (`tier/archive.py:635`) and `_validate_stack`'s archive-source rule (`tier/spec.py:432`). The sweep of
+  the line anchors this cycle added to the documents found two more in its own seed,
+  `issues/source-directory-mode.md` (`_adopt`'s `0o644` and `materialize_dirs`' `mkdir`), corrected in
+  place. `issues/eviction-one-hop.md`'s 2026-11-28 note, this cycle's own, is corrected in place to what
+  `probe_bundle_deleted` measured. The four lines this cycle added past 120 characters are wrapped, and the
+  round adds none; `tier/archive.py:195` was past 120 on `main` and is left. A dated note in
+  `issues/loop-helper-signal-windows.md` records the two helper failures, not fixed here. The unit lane
+  takes about 32 s under `-n auto` (33.0 s and 31.5 s) and 83 s serially, so the timings stand.
+- **Gate run** (2026-12-17, on the staged tree of the convention commit without this entry, log
+  `.local/archive-spec-plumbing/r2-final-gate.log`): `uv sync`; lint ok (SPDX on 91 files); the unit lane
+  under `-n auto`, 1008 passed, 7 xfailed, 0 skipped in 33.1 s; `check_outcomes.py p5` ok (110 named rows,
+  four frozen mutants killed, stages, harness, collect, docs, ledger, figures at 1015 unit, 20
+  integration, 545 engine and 57 files, ids against `55cc51b`, lane 1008 passed and 7 xfailed);
+  `review1.py all` ok (45 rows, 35 mutants killed, two equivalents); `review2.py all` ok (16 rows, 13
+  mutants killed, no equivalents); `review2.py freethreaded` ok (C2-G1's six rows on 3.15t, GIL
+  disabled). P1, P2 and P5 are done, and the FSM is at `in_review` for review 3.
 
 ---
 
@@ -610,6 +631,7 @@ Linux host with `/dev/fuse`, and here the test skips by the platform gate. The r
 - [x] *Review 2 (2026-12-17):* the (b) seed, `issues/engine-api-oserror-boundary.md`, and its `ROADMAP.md`
   entry ahead of `issues/archive-journaling-and-locking.md`'s; a dated note in
   `issues/engine-error-mapping.md`'s R3.
+- [x] *Review 2 (2026-12-17):* G4, G5 and G6, the four long lines, and the flake notes in one commit.
 - [x] *Review 1 (2026-12-16), F4:* the high-blast-radius table: rows for `_stage_bundle`, `read_only` with
   `_refuse` and every `EROFS` guard (the four the review found unlisted: `mkdir`, `unlink`, `rmdir`,
   `_set_meta`), `enlist`, and the homes this remediation adds (`_stage_dir_owner`, `materialize_dirs`,

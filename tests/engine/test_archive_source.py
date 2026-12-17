@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Geoffrey Lentner
 # SPDX-License-Identifier: Apache-2.0
 
-"""Engine suite: an archive source (ZIP, TAR, TAR.GZ) built from a hand-made spec, registered with no marker and read."""
+"""
+Engine suite: an archive source (ZIP, TAR, TAR.GZ) built from a hand-made spec, registered with no marker and
+read.
+"""
 
 # Type annotations
 from __future__ import annotations

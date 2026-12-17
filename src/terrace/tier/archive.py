@@ -247,10 +247,11 @@ class ArchiveTier:
 
     * **Staged re-sync** (`tar.gz`): the working copy is an uncompressed `.tar`, the bundle, at a
       path inside the durable tier below the source (`bundle_path`). `stage` pulls and decompresses
-      the source archive once into that `.tar` (the engine calls it at start); all member ops then run against it exactly as in
-      direct-update, and `resync` reconstructs the archive by recompressing the working `.tar`
-      and atomically pushing it to the source, rate-limited by `max_frequency` (forced at
-      drain/commit). This bounds source I/O to periodic pushes rather than per-write uploads.
+      the source archive once into that `.tar` (the engine calls it at start); all member ops then
+      run against it exactly as in direct-update, and `resync` reconstructs the archive by
+      recompressing the working `.tar` and atomically pushing it to the source, rate-limited by
+      `max_frequency` (forced at drain/commit). This bounds source I/O to periodic pushes rather
+      than per-write uploads.
 
     Either way the member index is cached in `archive_index` (keyed by tier name), so a remount
     reuses it; TAR members carry their data-block offset for in-place seek reads; ancestor

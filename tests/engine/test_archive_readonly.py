@@ -130,8 +130,8 @@ CALLS: Dict[str, Tuple[str, Callable[[OverlayEngine, List[Handle]], object]]] = 
     'open-wronly-append': ('/top.txt', opener(os.O_WRONLY | os.O_APPEND)),
     'write-rdonly-handle': ('/data/a.txt', lambda engine, held: engine.write(reader(engine, held, '/data/a.txt'),
                                                                              b'x', 0)),
-    'truncate-handle': ('/data/a.txt', lambda engine, held: engine.truncate('/data/a.txt', 0,
-                                                                            handle=reader(engine, held, '/data/a.txt'))),
+    'truncate-handle': ('/data/a.txt', lambda engine, held: engine.truncate(
+        '/data/a.txt', 0, handle=reader(engine, held, '/data/a.txt'))),
 }
 THROUGH_HANDLE = {'write-rdonly-handle', 'truncate-handle'}       # these open read-only first, which promotes
 

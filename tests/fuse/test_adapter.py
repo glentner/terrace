@@ -75,7 +75,10 @@ def test_readlink_returns_target(operations: OverlayOperations) -> None:
 
 
 def test_zip_source_readdir_through_the_adapter(tmp_path: Path, clock: Clock) -> None:
-    """Over a ZIP source parsed from a spec file, the adapter lists the top level, stats the root and reports capacity."""
+    """
+    Over a ZIP source parsed from a spec file, the adapter lists the top level, stats the root and reports
+    capacity.
+    """
     engine = OverlayEngine(zip_source_spec(tmp_path), clock=clock)
     engine.start()
     try:
