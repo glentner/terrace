@@ -1,0 +1,49 @@
+# Written only by $KB/bin/factory/metrics.py. Observation, never state: nothing routes on it.
+slug: archive-spec-plumbing
+escaped_from: null
+planned: {date: '2026-11-28', phases: 5}
+landed:
+  date: '2026-12-17'
+  phases: 5
+  failed_verifies: 0
+  lines:
+    base: 55cc51bfae67
+    production: [479, 113]
+    tests: [1754, 54]
+    spec_docs: [6035, 56]
+open: null
+runs:
+- {step: feature, start: '2026-11-28T00:07:39-05:00', stop: '2026-11-28T00:14:13-05:00', seconds: 394, end: gate, agent: claude-opus-5-5}
+- {step: feature, start: '2026-11-28T00:14:20-05:00', stop: '2026-11-28T00:15:30-05:00', seconds: 70, end: gate, agent: claude-opus-5-5}
+- {step: plan, start: '2026-11-28T00:15:31-05:00', stop: '2026-11-28T00:54:44-05:00', seconds: 2353, end: gate, agent: claude-opus-5-5}
+- {step: plan, start: '2026-11-28T00:54:44-05:00', stop: '2026-11-28T00:56:00-05:00', seconds: 76, end: gate, agent: claude-opus-5-5}
+- {step: 'build:P1', start: '2026-11-28T00:56:00-05:00', stop: '2026-11-28T01:05:23-05:00', seconds: 563, end: gate, agent: claude-opus-5-5}
+- {step: 'build:P2', start: '2026-11-28T01:05:24-05:00', stop: '2026-11-28T01:14:31-05:00', seconds: 547, end: gate, agent: claude-opus-5-5}
+- {step: 'build:P3', start: '2026-11-28T01:14:31-05:00', stop: '2026-11-28T01:23:35-05:00', seconds: 544, end: gate, agent: claude-opus-5-5}
+- {step: 'build:P4', start: '2026-11-28T01:23:35-05:00', stop: '2026-11-28T01:32:36-05:00', seconds: 541, end: gate, agent: claude-opus-5-5}
+- {step: 'build:P5', start: '2026-11-28T01:32:36-05:00', stop: '2026-11-28T01:47:04-05:00', seconds: 868, end: gate, agent: claude-opus-5-5}
+- {step: review, start: '2026-11-28T01:47:04-05:00', stop: '2026-11-28T02:29:09-05:00', seconds: 2525, end: gate, agent: claude-opus-5-5}
+- {step: 'build:R1', start: '2026-12-16T17:54:14-05:00', stop: '2026-12-16T18:18:53-05:00', seconds: 1479, end: question, agent: claude-opus-5-5}
+- {step: 'build:P5', start: '2026-12-16T22:37:09-05:00', stop: '2026-12-16T22:41:56-05:00', seconds: 287, end: done, agent: claude-opus-5-5}
+- {step: review, start: '2026-12-16T22:42:03-05:00', stop: '2026-12-16T23:20:28-05:00', seconds: 2305, end: question, agent: claude-opus-5-5}
+- {step: 'build:R2', start: '2026-12-17T09:18:22-05:00', stop: '2026-12-17T09:44:54-05:00', seconds: 1592, end: gate, agent: null}
+- {step: review, start: '2026-12-17T09:50:28-05:00', stop: '2026-12-17T10:22:33-05:00', seconds: 1925, end: question, agent: null}
+- {step: 'build:R3', start: '2026-12-17T11:00:54-05:00', stop: '2026-12-17T11:08:51-05:00', seconds: 477, end: question, agent: null}
+- {step: publish, start: '2026-12-17T16:06:46-05:00', stop: '2026-12-17T16:08:28-05:00', seconds: 102, end: done, agent: null}
+reviews:
+- cycle: 1
+  date: '2026-11-28'
+  verdict: changes-requested
+  confirmed: {critical: 1, high: 1, medium: 4, low: 0}
+  plausible: 0
+- cycle: 2
+  date: '2026-12-16'
+  verdict: changes-requested
+  confirmed: {critical: 1, high: 1, medium: 2, low: 2}
+  plausible: 0
+- cycle: 3
+  date: '2026-12-17'
+  verdict: changes-requested
+  confirmed: {critical: 0, high: 1, medium: 0, low: 1}
+  plausible: 0
+  ruled_approval: '2026-12-17'

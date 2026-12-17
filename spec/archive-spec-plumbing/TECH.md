@@ -3,7 +3,7 @@ slug: archive-spec-plumbing
 title: Make archive sources reachable from a spec file
 kind: feature
 appetite: big
-status: in_review
+status: done
 branch: feature/archive-spec-plumbing
 base: main
 current_phase: done
