@@ -803,3 +803,52 @@ The maintainer ruled on review 3 on 2026-12-17.
   If any fails, publish stops with the verified commit.
 - **Long lines in Markdown:** § *Code style*'s 120 characters binds code. Markdown table rows and
   entry lines are not counted.
+
+### Spot fix verified (2026-12-17)
+
+- **Commit:** `bd6581e925b54c80b66d37d9583fce898d17cf90`, signed, on top of `b487e0a`. It touches
+  `AGENTS.md`, `issues/archive-journaling-and-locking.md` and `issues/eviction-one-hop.md`, and no line
+  under `src/` or `tests/`. Its diff is `.local/review3/orch/spot-fix.diff`; every check below is in
+  `.local/review3/orch/spot-fix-verify.log`.
+- **The texts are exactly the ruled ones:**
+  - § 10: the proposed diff, with the ruled sentence in place of "Nothing takes it inside
+    `db.transaction()`." The new bullet is re-wrapped at 102 characters, the widest line of the bullet
+    that follows it. Its words equal the proposal's with that one substitution, checked token by token.
+  - The seed note in `issues/archive-journaling-and-locking.md` states the same fact. Its claim was
+    checked against the code first: the rename replay's `source.stat` is `engine/overlay.py:1388`, inside
+    the `db.transaction()` opened at `:1370` in `_execute_namespace_locked`.
+  - G6: `issues/eviction-one-hop.md` takes the proposed diff unchanged; its changed lines equal the
+    diff's.
+  - The high-blast-radius row for `tier/archive.py` is the approved one.
+- **Checks, each exit 0:**
+  - the ledger on the tree with the sign-off written, before the commit: `gate: ledger ok`;
+  - `tools/lint.sh`: `lint: all checks passed`;
+  - `check_outcomes.py p5`: `rows-p5: 110 of 110 named rows passed in 9 file(s)`, `docs: retired
+    sentences absent; Managed locations and the bundle place stated`, `ledger: new seed indexed; residual
+    notes present`, `figures: 1015 unit, 20 integration, 545 engine, 57 files under tests/`,
+    `lane-p5: {'passed': 1008, 'xfailed': 7}; floor 946`, `gate: p5 ok`;
+  - `check_outcomes.py ledger`: `gate: ledger ok`;
+  - `uv run pytest -n auto -m unit`: 1008 passed, 7 xfailed.
+- **§ 10 against its probe.** `probe_index_lock_order_r3.py` on an export of `bd6581e`, 3.15t with the
+  GIL disabled, gives the review-3 results unchanged:
+  - the index lock is taken with the source mutex and the path lock for `/a/one.txt` held, from
+    `_serve`'s copy;
+  - under the path lock for `/` from `readdir`'s `_populate`, where `BEGIN IMMEDIATE` runs with it held;
+  - never with a SQLite transaction open.
+
+  That is path locks → source mutex → index lock → SQLite write lock, and a lock that is not a leaf and
+  is held across the build and `_persist`'s transaction, as the bullet says.
+- **G6 against its probes.** `probe_bundle_deleted.py` (review 2) and `probe_bundle_deleted_r3.py` on the
+  same export, 3.15, give the four cases the note states:
+  - A, deleted after the index is built: `FileNotFoundError` naming the bundle, still counted (10245
+    against 5 walked);
+  - B, deleted after a later start and before the index is built: pulled again, counted once (10247 =
+    10247);
+  - C, deleted between mounts: counted twice (20480 against 10240);
+  - D, deleted after a first start, which built the index: not pulled again, `FileNotFoundError`,
+    still counted (10240/1 against 0/0).
+- **Verdict: approved by ruling,** under the maintainer's ruling (2026-12-17). H1 takes code-review
+  Step 6's exception as a doc-only change whose text the maintainer approved; G6 is LOW. The approval is
+  recorded as ruled: the reviewed commit is pinned to `bd6581e` and `review.cycle` stays at 3, since no
+  fourth pass ran. The pin is the spot-fix commit, not the record's: the record touches only `spec/`.
+- **Publish** holds on the sign-off's third condition: CI green on the head that is merged.

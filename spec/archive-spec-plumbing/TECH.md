@@ -3,7 +3,7 @@ slug: archive-spec-plumbing
 title: Make archive sources reachable from a spec file
 kind: feature
 appetite: big
-status: blocked
+status: in_review
 branch: feature/archive-spec-plumbing
 base: main
 current_phase: done
@@ -74,9 +74,9 @@ phases:
   hill: uphill
   verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all && uv run python -I spec/archive-spec-plumbing/remediation/review2.py all
 review:
-  last_reviewed_commit: cd7c78d379c33555429b20b72b53ef717d705f20
-  verdict: changes-requested
-  blocked_reason: 'review 3: H1 HIGH (second of class F4, § 10 lacks the index lock), G6 LOW carried; human gate'
+  last_reviewed_commit: bd6581e925b54c80b66d37d9583fce898d17cf90
+  verdict: approved
+  blocked_reason: ''
   cycle: 3
 ---
 
