@@ -115,12 +115,10 @@ A, B and C of the reproduction, and D where R6 holds; the other refusals need no
   today (`tests/state/test_lifecycle.py:67`, `tests/state/test_survival.py:101`,
   `tests/engine/test_namespace.py:46`) SHALL pass unmodified.
 - **R5** — WHEN a process is killed (`SIGKILL`) while its `OverlayEngine.start` runs, after that start
-  has written a tier marker or begun a bundle pull, the next start SHALL raise `CrashDetected`.
-  [NEEDS CLARIFICATION: is a kill during start a crash the gate must report? Q1 below.]
+  has written a tier marker or begun a bundle pull, the next start SHALL raise `CrashDetected` (Q1).
 - **R6** — WHEN a start is refused at a tier that it registered for the first time, and the cause is
   then removed (for a foreign or corrupt marker, the marker deleted), the next start SHALL succeed and
-  SHALL NOT refuse that tier as `missing`. [NEEDS CLARIFICATION: in this cycle, out, or wider? Q2
-  below.]
+  SHALL NOT refuse that tier as `missing` (Q2).
 - **R7** — WHEN `terrace mount -f <spec> <mountpoint>` is refused at start, the command SHALL exit
   non-zero and print the engine's message; no pidfile SHALL remain, and the state lock SHALL not be
   held (a following attempt is not refused for the lock). Run again with the cause present, it SHALL
@@ -141,14 +139,14 @@ A, B and C of the reproduction, and D where R6 holds; the other refusals need no
   2026-12-16). R7 is the foreground path.
 - **A shutdown that leaves `mounted`**, such as a drain that raises: `issues/shutdown-rescue-gaps.md`.
 - **The markers and registrations of tiers that attached `OK`** before the refusal. They read `OK` on a
-  retry (case D) and stay where they are, unless Q2's ruling widens this.
+  retry (case D) and stay where they are (Q2).
 - **The overlay row's `host`, `generation` and `last_mounted` after a refusal.** Not constrained; the
   plan leaves them as its design falls.
 
 ## Constraints
 
 - `Lifecycle.begin_mount` is in `AGENTS.md` § *High-blast-radius paths*; so are `_stage_bundle` and,
-  if R6 stands, `TierRegistry._attach`. A confirmed finding in any of them takes a human gate.
+  with R6 in this cycle, `TierRegistry._attach`. A confirmed finding in any of them takes a human gate.
 - `spec/archive-spec-plumbing/GOAL.md` R6 (a second start over an archive source after a clean stop
   succeeds, its registration reading `OK`) still holds. No earlier GOAL constrains what a refused start
   leaves behind.
@@ -156,31 +154,20 @@ A, B and C of the reproduction, and D where R6 holds; the other refusals need no
 ## Clarifications
 
 - **Q1 — Is a kill during `start` a crash the gate must report (R5)?** The seed asked whether to attach
-  first and set the flag last, or set it first and settle it back on a refusal. R1–R3 hold under both,
-  so the GOAL leaves that choice to the plan, except for this. Today a process killed anywhere after
-  `begin_mount` leaves `mounted`, so a kill in the middle of `start` reads as a crash. Setting the flag
-  last would narrow the gate to a kill after `start` returns, and a kill during marker writes or a
-  bundle pull would then read as a clean overlay.
-  [NEEDS CLARIFICATION: does R5 stand?]
-  - **A.** Yes. A kill during `start`, once it has written to a tier, reads as a crash, as it does
-    today. In effect the flag is set before the first such write and settled back on a refusal.
-    **Recommended**: it is the only reading under which "the fix does not weaken the crash gate"
-    holds without proof that every write `start` makes is self-healing, and that proof is research
-    a small cycle should not take on. As the seed says of the window, a kill there is a crash.
-  - **B.** No. R5 is struck, and the plan may set the flag after the tiers are attached. It must then
-    show that a kill during marker writes, a first registration or a bundle pull leaves nothing the
-    next start would trust wrongly.
+  first and set the flag last, or set it first and settle it back on a refusal. R1–R3 hold under both.
+  Today a process killed anywhere after `begin_mount` leaves `mounted`, so a kill in the middle of
+  `start` reads as a crash; setting the flag last would narrow the gate to a kill after `start`
+  returns. — **A:** Yes; R5 stands as written. A kill during `start`, after it has written a tier
+  marker or begun a bundle pull, still reads as a crash, so the crash gate is not weakened. The plan
+  keeps its freedom over the order only within R1–R5. (GOAL sign-off; resolved 2026-12-17.)
 - **Q2 — The partially registered first-ever mount (R6).** Measured in case D: the refused tier stays
   registered with no marker, and once the cause is gone a retry is refused as `missing`, which with no
   audit is as fatal as the flag. A reused stage directory that holds another overlay's marker reaches
   it, as does an S3 tier whose store cannot be reached on its first registration (read from the code,
-  not run). [NEEDS CLARIFICATION: is R6 in this cycle?]
-  - **A.** In, as written: only the tier refused at its own first registration; the tiers before it
-    keep their registrations and markers. **Recommended**: it is the same failure the seed fixes (one
-    refusal and no way back without an audit), in the same start, measured, and small.
-  - **B.** Out. R6 is struck and becomes a seed of its own (draft in the shaping report).
-  - **C.** Wider. A refused first-ever start removes every registration and marker it made. That
-    deletes markers on tiers that read `OK`, for no case a retry needs.
+  not run). — **A:** In this cycle; R6 as written, covering only the tier refused at its own first
+  registration, while the tiers before it keep their registrations and markers. It answers the seed's
+  own open question: measured (case D), the same failure in the same start, and small. (GOAL sign-off;
+  resolved 2026-12-17.)
 - **Q3 — How does this interact with `PLAN.md` Decision 5?** — **A:** It does not depend on it. R1–R3
   and R7 are as right after Decision 5 lands as before; then a refusal left `mounted` would cost a
   recovery pass for a crash that did not happen and still hide the cause. R4 pins today's gate. The
