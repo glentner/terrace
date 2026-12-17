@@ -3,10 +3,10 @@ slug: archive-spec-plumbing
 title: Make archive sources reachable from a spec file
 kind: feature
 appetite: big
-status: in_progress
+status: in_review
 branch: feature/archive-spec-plumbing
 base: main
-current_phase: P5
+current_phase: done
 last_updated: '2026-12-16'
 phases:
 - id: P1
@@ -63,7 +63,7 @@ phases:
   verify: tools/lint.sh && uv run python -I spec/archive-spec-plumbing/verify/check_outcomes.py p5 && uv run python -I spec/archive-spec-plumbing/remediation/review1.py all
 - id: P5
   name: The mount test, the documents and the figures
-  status: in_progress
+  status: done
   satisfies:
   - R10
   - R11
@@ -219,8 +219,12 @@ from `184115f` to `55cc51b`, so the frozen gate's `harness` and `ids` modes, whi
   non-table skip in `_refuse_staging` (a `[[tier]]` entry that is not a table fails `TierSpec.from_data`
   with `AttributeError` either way). The checker plants both and asserts they survive.
 - **S3, S4:** tests only; the code at the reviewed commit was right.
-- **F4** is written and held out of the branch: the maintainer has not seen the diff to the
-  high-blast-radius table. P5 stays `in_progress` until it lands on his answer; no gate checks it.
+- **F4** landed 2026-12-16 on the maintainer's approval of the table diff, with two rows reworded
+  by him: `tier/archive.py` adds `signature` (both inner locations), and `engine/transfer.py`'s
+  `materialize_dirs` sentence names every ancestor directory a copy, a create or a rename makes.
+  No gate checks the table. P5 closed on a run of its `verify:` on that tree (log
+  `.local/archive-spec-plumbing/gate-3.log`): lint ok, `check_outcomes.py p5` ok (110 rows, lane 992
+  passed and 7 xfailed), `review1.py all` ok (45 rows, 35 mutants killed, two equivalents).
 - **Gate run** (2026-12-16, on the staged tree of this commit, log `.local/archive-spec-plumbing/gate-2.log`):
   lint ok; `check_outcomes.py p5` ok (110 named rows, four frozen mutants killed, stages, harness,
   examples, collect, docs, ledger, figures, ids against `55cc51b`, lane 992 passed and 7 xfailed);
@@ -554,7 +558,7 @@ Linux host with `/dev/fuse`, and here the test skips by the platform gate. The r
 
   Each note cites `spec/archive-spec-plumbing/`.
 - [x] *Review 1 (2026-12-16):* the `AGENTS.md` figures and timings for the rows the remediation adds.
-- [ ] *Review 1 (2026-12-16), F4:* the high-blast-radius table: rows for `_stage_bundle`, `read_only` with
+- [x] *Review 1 (2026-12-16), F4:* the high-blast-radius table: rows for `_stage_bundle`, `read_only` with
   `_refuse` and every `EROFS` guard (the four the review found unlisted: `mkdir`, `unlink`, `rmdir`,
   `_set_meta`), `enlist`, and the homes this remediation adds (`_stage_dir_owner`, `materialize_dirs`,
   `_member_bytes`, `bundle_path`, `_refuse_unsafe_name`); the `engine/transfer.py — copy` row's "single
