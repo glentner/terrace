@@ -87,3 +87,43 @@ pins.
   pulls at the next start (`overlay.py:206-214`), which is what the archive test exercises.
 - A settle that fails leaves `mounted` and the refusal's own message on the raise: the next start
   reads `CrashDetected`, today's behavior.
+
+## R8: a mount that fails after the engine started (added 2026-12-18)
+
+`Mount.start` (`src/terrace/fuse/mount.py:205-224`) takes the lock, calls `engine.start()` (releasing
+the lock and re-raising if it raises), then writes the pidfile, builds both pumps and starts them, with
+no handler. `r8.py` drives it with `tests/fuse/test_mount.py::make_mount`, first with
+`_write_pidfile` raising `OSError(ENOSPC)`, then with `EvictionManager.start` raising; a second `Mount`
+is tried with the cause kept, then the first object's lock is freed and a third tried with the cause
+removed. On the base (`7731a84`):
+
+```
+pidfile 1: OSError [Errno 28] No space left on device | flag mounted | lock held True | pidfile False | engine started True | writeback alive False
+pidfile 2: second attempt (cause still present): DatabaseLocked State locked by <host>:<pid> (<tmp>/state/lock)
+pidfile 3: cause removed: CrashDetected Unclean shutdown detected (last mounted on <host>) — audit required
+pump 1: RuntimeError can't start new thread | flag mounted | lock held True | pidfile True | engine started True | writeback alive True
+pump 2: second attempt (cause still present): DatabaseLocked State locked by <host>:<pid> (<tmp>/state/lock)
+pump 3: cause removed: CrashDetected Unclean shutdown detected (last mounted on <host>) — audit required
+```
+
+With the prototype (a second handler in `Mount.start`: `_stop_pumps`, `engine.abandon`, which stops
+the transfers and calls the same `_settle` the engine's own handler calls, then the pidfile, then the
+lock):
+
+```
+pidfile 1: OSError [Errno 28] No space left on device | flag clean | lock held False | pidfile False | engine started False | writeback alive False
+pidfile 2: second attempt (cause still present): OSError [Errno 28] No space left on device
+pidfile 3: cause removed: started            (then a drain: flag clean)
+pump 1: RuntimeError can't start new thread | flag clean | lock held False | pidfile False | engine started False | writeback alive False
+pump 2: second attempt (cause still present): RuntimeError can't start new thread
+pump 3: cause removed: started            (then a drain: flag clean)
+```
+
+`r8b.py`, the pidfile case with `TransferPool.stop` raising as well: the original `OSError` with the
+note `shutdown_state left mounted: transfers did not stop: pool stuck`, flag `mounted`, lock free, no
+pidfile; the next start raises `CrashDetected`.
+
+`abandon` is a new public engine method, and
+`tests/engine/test_archive_readonly.py::test_every_public_engine_method_is_classified` fails until it
+is added to `NON_MUTATING` (measured). With it there, the unit lane passed again (945, `tests/loop`
+aside). Both `SIGKILL` probes still read `CrashDetected`.

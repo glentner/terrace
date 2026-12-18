@@ -7,10 +7,10 @@ status: in_progress
 branch: fix/refused-start-leaves-mounted
 base: main
 current_phase: P1
-last_updated: '2026-12-17'
+last_updated: '2026-12-18'
 phases:
 - id: P1
-  name: A refused start settles the flag back and forgets a refused first registration
+  name: A start that does not become a mount puts the flag back; a refused first registration is forgotten
   status: pending
   satisfies:
   - R1
@@ -19,11 +19,12 @@ phases:
   - R4
   - R5
   - R6
+  - R8
   depends_on: []
   parallel: false
   hammerable: false
   hill: uphill
-  verify: tools/lint.sh && uv run pytest -n auto -m unit && uv run pytest -m unit -q tests/engine/test_refused_start.py && git diff --quiet HEAD -- tests/state/test_lifecycle.py tests/state/test_survival.py tests/engine/test_namespace.py && git diff --quiet origin/main...HEAD -- tests/state/test_lifecycle.py tests/state/test_survival.py tests/engine/test_namespace.py
+  verify: tools/lint.sh && uv run pytest -n auto -m unit && uv run pytest -m unit -q tests/engine/test_refused_start.py && uv run pytest -m unit -q tests/fuse/test_mount.py -k after_engine && git diff --quiet HEAD -- tests/state/test_lifecycle.py tests/state/test_survival.py tests/engine/test_namespace.py && git diff --quiet origin/main...HEAD -- tests/state/test_lifecycle.py tests/state/test_survival.py tests/engine/test_namespace.py
 - id: P2
   name: The foreground mount prints the refusal on every attempt
   status: pending
@@ -109,10 +110,17 @@ checklists below are the work. `code-build` executes the next actionable phase, 
 
 ---
 
-## Phase P1 — A refused start settles the flag back and forgets a refused first registration
-**Satisfies:** R1, R2, R3, R4, R5, R6 · **Depends on:** —
-**Goal:** every refusal of `OverlayEngine.start` leaves `shutdown_state` as it found it and a refused
-first registration unregistered, while a kill during or after `start` still reads as a crash.
+## Phase P1 — A start that does not become a mount puts the flag back; a refused first registration is forgotten
+**Satisfies:** R1, R2, R3, R4, R5, R6, R8 · **Depends on:** —
+**Goal:** every refusal of `OverlayEngine.start`, and every failure of `Mount.start` after the engine
+started, leaves `shutdown_state` as it found it, through one settle routine; a refused first
+registration is left unregistered; a kill during or after `start` still reads as a crash.
+
+**The commit waits for the maintainer.** This phase's commit carries every `AGENTS.md` change the plan
+makes, and its text needs the maintainer's approval first: the diff is `.local/plan/agents-md.diff` in
+the cycle worktree (against `42bf58e`'s `AGENTS.md`, figures aside), and PLAN § 2 *Same-commit edits*
+gives the same text. Tests and code may be written and the `verify:` run before that approval; the
+commit is made only after it, with the approved text applied as approved and the figures measured.
 
 Test first. Write the tests below before any source edit, run them on the base, and see them fail as
 stated; then make the source change (PLAN § 2; `research/prototype.patch` is the measured prototype).
@@ -149,36 +157,63 @@ stated; then make the source change (PLAN § 2; `research/prototype.patch` is th
   re-raise that error and leave no row; a known tier whose marker vanished still reads `MISSING` and
   stays registered (the existing `test_attach_detects_evaporation` covers it; do not weaken it); a
   `_forget` whose delete raises is logged and the refusal stands.
+- [ ] **R8, lead test, `tests/fuse/test_mount.py::test_failure_after_engine_start_is_undone`**, written
+  before any `mount.py` edit, with `make_mount` and the `mountpoint` fixture, parametrized over two
+  causes: `Mount._write_pidfile` raising `OSError(errno.ENOSPC, …)` (the measured case first), and
+  `EvictionManager.start` raising (the write-back pump already started). Assert after `start()` raises:
+  the original class and message; the flag at its prior value (`clean`); `mount.engine.started` false;
+  no pump alive; no pidfile; `mount.lock.held` false. Then a second `Mount` over the same spec with the
+  cause kept raises the same class and message, never `CrashDetected` or `DatabaseLocked`; with the
+  cause removed a third `start()` succeeds (`shutdown(Shutdown.DRAIN)` after it). On the base the
+  first assertions fail (`mounted`, lock held, engine started; with the pump cause, the write-back pump
+  alive and the pidfile present), and the second `Mount` is refused `DatabaseLocked`: confirm it before
+  the source change.
+- [ ] R8, failing closed: `tests/fuse/test_mount.py::test_failure_after_engine_start_fails_closed`, the
+  pidfile cause with `TransferPool.stop` also raising: the original exception, a note naming the
+  transfers, the flag `mounted`, no pidfile, the lock free; the next `OverlayEngine.start` raises
+  `CrashDetected`.
+- [ ] `tests/engine/test_archive_readonly.py`: add `abandon` to `NON_MUTATING`, beside `start` and
+  `stop` (`test_every_public_engine_method_is_classified` fails until it is there; measured).
 - [ ] `tests/engine/test_archive_source.py`: `test_missing_archive_is_refused_at_start` and the moved
   and rewritten restart tests also assert the flag after the raise; in
   `test_interrupted_bundle_count_is_recovered_at_restart`, the hand settle
   (`first.lifecycle.end_mount('clean')` and its comment) becomes an assertion that the flag reads
   `clean`. It is the only edit to an existing test's steps; it fails `LifecycleError` once the fix
   lands, as measured.
-- [ ] Source, `src/terrace/engine/overlay.py` `start`: read the row before `begin_mount` (creating it as
-  today), move everything after `begin_mount` into a helper, and wrap the call in the handler PLAN § 2
-  gives: settle `before.shutdown_state` with `end_mount`, log and note a settle that fails, re-raise
-  the refusal. `started = True` and the log line follow the handler.
+- [ ] Source, `src/terrace/engine/overlay.py`: in `start`, read the row before `begin_mount` (creating
+  it as today) and keep its flag as `self._prior`; move everything after `begin_mount` into a helper
+  and wrap the call in the handler PLAN § 2 gives, which calls `_settle(refusal)` and re-raises.
+  `started = True` and the log line follow the handler. Add `_settle(refusal)` (the one settle routine:
+  `end_mount(self._prior)`, a failure logged and noted on `refusal`, never raised) and
+  `abandon(refusal)` (no-op unless started; `transfers.stop()`, then `_settle` only if that did not
+  raise, else a note; `db.close()` and `started = False` in `finally`), as PLAN § 2 gives them.
+- [ ] Source, `src/terrace/fuse/mount.py` `start`: keep the handler around `engine.start()` as it is; put
+  the pidfile write and the pumps' construction and start under a second handler that catches
+  `BaseException` and, in this order, calls `_stop_pumps()`, `engine.abandon(refusal)` (both inside a
+  `try` whose `except Exception` logs and notes), then in `finally` `_remove_pidfile()` and
+  `lock.release()`, then re-raises the original. The docstring says what a failure leaves.
 - [ ] Source, `src/terrace/state/registry.py`: `_attach` as PLAN § 2 gives it; `_marker_status` is
   today's body moved verbatim, returning the status; `_forget` deletes `tier_usage` then `tier` in one
   `_atomic` transaction and logs, never raises. No other registry function changes.
-- [ ] `AGENTS.md`, same commit (PLAN § 2, *Same-commit edits*): remove the § *Known open violations*
-  row for `issues/refused-start-leaves-mounted.md`, and correct the section's opening count if the
-  removal makes it wrong; add the § 8 bullet; add `_marker_status` and `_forget` to the `_attach` row
-  of § *High-blast-radius paths* and `engine/overlay.py — start` to the region beside `begin_mount`;
-  update every figure the phase moves, from this phase's run: § *Commands* (`1015 tests, ~85 s`),
+- [ ] `AGENTS.md`, same commit, after the maintainer's approval (above): apply
+  `.local/plan/agents-md.diff` as approved (the § *Known open violations* row removed and the opening
+  count to six; the new § 8 bullet and the `shutdown()` bullet's added sentences; the `_attach`,
+  `engine/overlay.py — start, _settle, abandon` and `fuse/mount.py — start, …` rows of the long table
+  and the two rows of the short list). If the approval changed the text, apply the approved text, not
+  the draft. Then update every figure the phase moves, from this phase's run: § *Commands* (`1015 tests, ~85 s`),
   § *Repository map*'s `tests/` row (57 files, 1035 tests, 1015 `unit`, 20 `integration`), § *Conventions*'
   integration-gate line (`1015 deselected`), § *Verification* (`1015 unit tests in ~85 s serial, ~32 s`)
   and § *Code style*'s SPDX count (91 `.py` files; the new module makes it 92, and `tools/lint.sh`
   prints the count it checks).
 - [ ] Comments and docstrings name no spec id; comments state the constraint (set first so a kill is a
   crash; settled inside the engine so under the state lock), not the change.
-- **Verify:** the frontmatter `verify:` (the full unit lane, then the new module by name, then R4's
-  three files unchanged against the base). Assert the reported pass count, not the exit code; stage by
+- **Verify:** the frontmatter `verify:` (the full unit lane, then the new module by name, then the
+  R8 tests by `-k after_engine`, then R4's three files unchanged against the base). Assert the reported pass count, not the exit code; stage by
   path per code-build Step 6.
 - **Touches:** `src/terrace/engine/overlay.py`, `src/terrace/state/registry.py`,
-  `tests/engine/test_refused_start.py`, `tests/state/test_registry.py`,
-  `tests/engine/test_archive_source.py`, `AGENTS.md`.
+  `src/terrace/fuse/mount.py`, `tests/engine/test_refused_start.py`, `tests/state/test_registry.py`,
+  `tests/fuse/test_mount.py`, `tests/engine/test_archive_source.py`,
+  `tests/engine/test_archive_readonly.py`, `AGENTS.md`.
 
 ## Phase P2 — The foreground mount prints the refusal on every attempt
 **Satisfies:** R7 · **Depends on:** P1
@@ -192,7 +227,8 @@ pidfile and no lock, and says the same thing when run again with the cause prese
   `Source root does not exist` on stderr, no `CrashDetected` and no `Unclean shutdown`, no lock
   refusal (`DatabaseLocked`, `Lock already held`), and no `mount.pid` in the state directory. Run it on
   the base first: its second run prints `CrashDetected` and the test fails.
-- [ ] No source change is expected. If the test needs one, stop: R7 was to follow from P1.
+- [ ] No source change is expected. If the test needs one, stop: R7 was to follow from P1. P2 makes
+  no `AGENTS.md` text change beyond the figures, so its commit does not wait for an approval.
 - [ ] Drive the GOAL's CLI sequence once by hand through `tools/temp_site.sh` (a two-tier spec whose
   source root does not exist, run twice in the foreground) and quote the two output lines in the
   build report. No gate sees the terminal.
@@ -202,8 +238,9 @@ pidfile and no lock, and says the same thing when run again with the cause prese
 - [ ] **Deferral ledger.** Walk P1's and P2's bodies, the build commits after the plan's last commit
   and any `REVIEW.md` prose for "do not fix here", "known limitation", "follow-up" and the like; each
   needs an `issues/{slug}.md` and a `ROADMAP.md` entry (`AGENTS.md` § *Where deferred work goes*). Read
-  entries, not headings, and skip the factory's own dated amendment lines. A seed the sign-off files
-  for PLAN § 5's question 2 is such an entry.
+  entries, not headings, and skip the factory's own dated amendment lines. The GOAL's non-goal for a
+  FUSE session that fails after `Mount.start` returned already has its home: the 2026-12-18 note in
+  `issues/daemonized-mount-first-run.md`, whose ROADMAP entry stands.
 - **Verify:** the frontmatter `verify:` (the full unit lane, then the CLI test by name). Assert the
   reported pass count; stage by path per code-build Step 6.
 - **Touches:** `tests/test_cli.py`, `AGENTS.md`.

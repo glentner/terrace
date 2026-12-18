@@ -115,5 +115,13 @@ Draft R-IDs, to be firmed up at promotion.
   the daemonized branch runs in no test. A draft criterion for shaping: the launching process SHALL
   exit 0 only once the kernel has mounted the session, and non-zero with the cause when the bind
   fails. libfuse calls the operations' `init` at that point, and the adapter defines none.
+- 2026-12-18 (plan of `spec/refused-start-leaves-mounted/`): **a bind that fails settles `detached`
+  where the start found `clean`, in the foreground too.** A FUSE session that fails after `Mount.start`
+  returned is torn down by `_serve_after_start` through `shutdown(Shutdown.FORCE)`
+  (`src/terrace/fuse/mount.py:345-347`), which skips the rescue, settles `detached` and raises
+  `MountError` with the cause. The overlay stays mountable, so that cycle leaves it out (its GOAL's
+  non-goals). A bind that fails has served nothing, so there is nothing to rescue and `detached` is
+  not a false promise there; a session that fails after serving is `FORCE`'s own gap
+  (`issues/shutdown-rescue-gaps.md`). Read from the code, not measured.
 - Found by: the invariant audit run during the software-factory port (2026-08-22), FUSE/CLI/layering
   brief, divergence 8.

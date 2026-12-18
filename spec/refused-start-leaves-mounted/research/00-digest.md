@@ -16,8 +16,14 @@ the small appetite. No question about how an R-ID reads stops the plan. Decision
    check is unchanged. The removal deletes `tier_usage` then `tier` in one transaction; the foreign
    keys refuse it for a tier anything else references. A removal that fails is logged and the
    refusal stands.
-4. **One existing test changes:** `test_interrupted_bundle_count_is_recovered_at_restart` asserts
-   the flag reads `clean` where it settled it by hand. R4's three tests are untouched.
+4. **R8 (added at the sign-off, 2026-12-18): one settle routine, two callers.** `_settle` puts the
+   flag back to the value `start` read; the engine's handler calls it, and so does `abandon`, which
+   `Mount.start`'s second handler calls after stopping the pumps and before removing the pidfile and
+   releasing the lock. `abandon` skips the settle when the transfers do not stop, failing closed.
+5. **Two existing tests change:** `test_interrupted_bundle_count_is_recovered_at_restart` asserts
+   the flag reads `clean` where it settled it by hand; and `abandon` joins `NON_MUTATING` in
+   `tests/engine/test_archive_readonly.py`. R4's three tests are untouched.
 
 Evidence: the prototype (`prototype.patch`) turns cases A–D into the GOAL's outcomes, keeps both
-`SIGKILL` probes reading `CrashDetected`, and passes the unit lane.
+`SIGKILL` probes reading `CrashDetected`, undoes a mount that failed after its engine started
+(`01`, *R8*), and passes the unit lane.

@@ -1,26 +1,20 @@
 diff --git a/src/terrace/engine/overlay.py b/src/terrace/engine/overlay.py
-index 5306bf8..2c6abeb 100644
+index 5306bf8..e98889c 100644
 --- a/src/terrace/engine/overlay.py
 +++ b/src/terrace/engine/overlay.py
-@@ -144,9 +144,25 @@ class OverlayEngine:
+@@ -144,9 +144,19 @@ class OverlayEngine:
          self.lifecycle = Lifecycle(self.db)
          self.transfers = TransferPool(self.db, workers=self.workers)
          now = self.clock()
 -        if self.lifecycle.load() is None:
 -            self.lifecycle.create(self.spec.name, uuid=str(uuid4()), now=now)
 +        before = self.lifecycle.load() or self.lifecycle.create(self.spec.name, uuid=str(uuid4()), now=now)
++        self._prior = before.shutdown_state
          self.overlay = self.lifecycle.begin_mount(socket.gethostname(), now=now)
 +        try:
 +            self._attach_stack(now)
 +        except BaseException as refusal:
-+            # A refused start served nothing: put the flag back as it was, so the next start reads the refusal's
-+            # own cause and not a crash. Set first and settled here, a process killed during the attach still
-+            # leaves 'mounted' (the crash gate). If the settle itself fails, the flag stays 'mounted'.
-+            try:
-+                self.lifecycle.end_mount(before.shutdown_state)
-+            except Exception as error:
-+                log.error(f'Could not settle a refused start back to {before.shutdown_state!r}: {error}')
-+                refusal.add_note(f'shutdown_state left mounted: {error}')
++            self._settle(refusal)
 +            raise
 +        self.started = True
 +        log.info(f'Engine started (overlay={self.spec.name}, tiers={len(self.tiers)})')
@@ -30,15 +24,71 @@ index 5306bf8..2c6abeb 100644
          for position, tier_spec in enumerate(self.spec.tiers):
              if tier_spec.type == 's3':
                  from terrace.tier.s3 import S3Tier               # lazy: keeps the engine importable without obstore
-@@ -189,8 +205,6 @@ class OverlayEngine:
+@@ -189,8 +199,29 @@ class OverlayEngine:
              self.catalog.add('/', 'dir', mode=stat.mode if stat.mode is not None else 0o755,
                               uid=stat.uid or 0, gid=stat.gid or 0, mtime=stat.mtime,
                               ctime=stat.ctime or stat.mtime, atime=stat.atime or stat.mtime, source_path='/')
 -        self.started = True
 -        log.info(f'Engine started (overlay={self.spec.name}, tiers={len(self.tiers)})')
++
++    def _settle(self, refusal: BaseException) -> None:
++        """Put the flag back to the value `start` found, for a start that did not become a mount; fail closed."""
++        try:
++            self.lifecycle.end_mount(self._prior)
++        except Exception as error:
++            log.error(f'Could not settle a refused start back to {self._prior!r}: {error}')
++            refusal.add_note(f'shutdown_state left mounted: {error}')
++
++    def abandon(self, refusal: BaseException) -> None:
++        """Stop a started engine whose mount did not come up: transfers, then the flag back as found, then the database."""
++        if not self.started:
++            return
++        try:
++            self.transfers.stop()
++        except Exception as error:
++            log.error(f'Transfers did not stop; shutdown_state left mounted: {error}')
++            refusal.add_note(f'shutdown_state left mounted: transfers did not stop: {error}')
++        else:
++            self._settle(refusal)
++        finally:
++            self.db.close()
++            self.started = False
  
      def _stage_bundle(self) -> None:
          """
+diff --git a/src/terrace/fuse/mount.py b/src/terrace/fuse/mount.py
+index 6456a5c..7606fd8 100644
+--- a/src/terrace/fuse/mount.py
++++ b/src/terrace/fuse/mount.py
+@@ -216,11 +216,23 @@ class Mount:
+         except Exception:
+             self.lock.release()
+             raise
+-        self._write_pidfile()
+-        self.writeback = WritebackScheduler(self.engine, tick=self.writeback_tick)
+-        self.eviction = EvictionManager(self.engine, tick=self.evict_tick)
+-        self.writeback.start()
+-        self.eviction.start()
++        try:
++            self._write_pidfile()
++            self.writeback = WritebackScheduler(self.engine, tick=self.writeback_tick)
++            self.eviction = EvictionManager(self.engine, tick=self.evict_tick)
++            self.writeback.start()
++            self.eviction.start()
++        except BaseException as refusal:
++            try:
++                self._stop_pumps()
++                self.engine.abandon(refusal)
++            except Exception as error:
++                log.error(f'Could not stop the engine of a failed mount: {error}')
++                refusal.add_note(f'engine not stopped: {error}')
++            finally:
++                self._remove_pidfile()
++                self.lock.release()
++            raise
+         log.info(f'Mounted {self.spec.name!r} at {self.mountpoint}')
+ 
+     def _stop_pumps(self) -> None:
 diff --git a/src/terrace/state/registry.py b/src/terrace/state/registry.py
 index e3ca9be..e690b67 100644
 --- a/src/terrace/state/registry.py
@@ -85,6 +135,19 @@ index e3ca9be..e690b67 100644
  
      def enlist(self, name: str, *, position: int, type: str, role: str, scope: str,
                 meta: dict) -> Tuple[TierRecord, MarkerStatus]:
+diff --git a/tests/engine/test_archive_readonly.py b/tests/engine/test_archive_readonly.py
+index 8566833..6ad61df 100644
+--- a/tests/engine/test_archive_readonly.py
++++ b/tests/engine/test_archive_readonly.py
+@@ -139,7 +139,7 @@ THROUGH_HANDLE = {'write-rdonly-handle', 'truncate-handle'}       # these open r
+ # mutating set act only on admitted writes (commit, flush, eviction), or close and record a handle; with every write
+ # refused they have nothing to act on, and the drain test below runs them.
+ MUTATING = {'mkdir', 'create', 'unlink', 'rmdir', 'rename', 'chmod', 'chown', 'utimens', 'open', 'write', 'truncate'}
+-NON_MUTATING = {'start', 'stop', 'source', 'upstream_of', 'eligible_tier', 'getattr', 'residencies', 'readdir',
++NON_MUTATING = {'start', 'stop', 'abandon', 'source', 'upstream_of', 'eligible_tier', 'getattr', 'residencies', 'readdir',
+                 'readlink', 'read', 'fsync', 'release', 'commit_row', 'commit_upstream', 'commit_to_shared', 'flush',
+                 'evict_copy'}
+ 
 diff --git a/tests/engine/test_archive_source.py b/tests/engine/test_archive_source.py
 index 11da9ca..e708b75 100644
 --- a/tests/engine/test_archive_source.py

@@ -100,7 +100,8 @@ metadata is exactly as strict as it was.
 ## Acceptance criteria (the contract)
 
 The inputs are the refusals of `OverlayEngine.start` listed in Problem. A test covers at least cases
-A, B and C of the reproduction, and D where R6 holds; the other refusals need not each have one.
+A, B and C of the reproduction, and D where R6 holds; the other refusals need not each have one. R8's
+inputs are the failures of `Mount.start` after the engine started (Q5).
 
 - **R1** — IF `OverlayEngine.start` raises any exception other than `CrashDetected`, THEN the overlay
   row's `shutdown_state` SHALL afterwards hold the value it held before the call, or `clean` for an
@@ -123,6 +124,12 @@ A, B and C of the reproduction, and D where R6 holds; the other refusals need no
   non-zero and print the engine's message; no pidfile SHALL remain, and the state lock SHALL not be
   held (a following attempt is not refused for the lock). Run again with the cause present, it SHALL
   print the same message, not `CrashDetected`.
+- **R8** — IF `Mount.start` raises any exception after `OverlayEngine.start` has returned (writing the
+  pidfile, or building or starting a pump), THEN, before the exception leaves `Mount.start`, it SHALL
+  stop the pumps it started, stop the engine with `shutdown_state` back at the value the engine read
+  before `begin_mount`, remove the pidfile, and release the state lock, in that order; and every
+  following start SHALL raise the same exception class with the same message while the cause is
+  present, never `CrashDetected`, and SHALL succeed once the cause is removed (Q5).
 
 ## Non-goals (no-gos)
 
@@ -140,6 +147,10 @@ A, B and C of the reproduction, and D where R6 holds; the other refusals need no
 - **A shutdown that leaves `mounted`**, such as a drain that raises: `issues/shutdown-rescue-gaps.md`.
 - **The markers and registrations of tiers that attached `OK`** before the refusal. They read `OK` on a
   retry (case D) and stay where they are (Q2).
+- **A FUSE session that fails after `Mount.start` returned.** `_serve_after_start` tears it down
+  through `shutdown(FORCE)`, which settles `detached` where the start found `clean`. The overlay stays
+  mountable and `MountError` names the cause, so it is outside this class (Q5). The fact is recorded
+  under `issues/daemonized-mount-first-run.md`, in its note of 2026-12-18.
 - **The overlay row's `host`, `generation` and `last_mounted` after a refusal.** Not constrained; the
   plan leaves them as its design falls.
 
@@ -174,6 +185,22 @@ A, B and C of the reproduction, and D where R6 holds; the other refusals need no
   cycle that builds Decision 5 changes what a start does on `mounted`, and it supersedes R4 by name.
   The order comes from `ROADMAP.md` § *Queued: a first mount on a cluster* (the maintainer's ruling of
   2026-12-16), where this cycle runs first and the read-only mount later. (Shaping; 2026-12-17.)
+- **Q4 — What if the settle's own write fails (R1, R8)?** If the state store refuses the write that
+  puts the flag back, the flag stays `mounted`, the original exception is raised with a note naming the
+  failed settle, and the next start raises `CrashDetected`. — **A:** Accepted; R1 and R8 do not cover
+  that case. It keeps the crash gate closed, and the user still reads the cause. (Plan sign-off;
+  resolved 2026-12-18.)
+- **Q5 — Why R8?** — **A:** Added at the plan sign-off: it is the seed's defect one function out,
+  measured. `Mount.start` writes the pidfile and starts both pumps after `OverlayEngine.start`
+  returned, and nothing stops the engine when one of them raises. On `7731a84`, with `_write_pidfile`
+  raising `OSError(ENOSPC)`, and again with a pump that cannot start: the flag stays `mounted`, the
+  engine stays started, the lock stays held in-process (the next `Mount.start` in that process is
+  refused `DatabaseLocked`), and once the lock is freed the next start raises `CrashDetected`. With the
+  pump failure, the write-back pump keeps running and the pidfile stays. R1 stays the engine's own,
+  since `with OverlayEngine(...)` callers and the engine tests have no mount; the mount's handler
+  covers only what `Mount.start` does after the engine returned, and both handlers call one settle
+  routine. R5 is unchanged. A FUSE session that fails after `Mount.start` returned is outside the
+  class (Non-goals). Appetite stays small. (Plan sign-off; resolved 2026-12-18.)
 
 ## Related materials
 
