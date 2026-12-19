@@ -566,6 +566,23 @@ calling thread, measured during a drain on 2026-11-11. So there is no queue for 
 and shaping starts by deciding whether background copies use the pool at all, which the commit cycle
 decides first. Last in this section for that reason.
 
+### An engine start refused under `Mount.start` leaves its database connection open
+
+**Seed:** [`issues/refused-engine-start-leaves-connection-open.md`](issues/refused-engine-start-leaves-connection-open.md) · `fix` · appetite small
+
+A start the engine refuses puts the flag back and frees the lock, but the engine keeps its state
+database connection; only a failure after the engine started closes it. A foreground mount exits, so
+the cost falls on a long-lived process that retries a mount. Pre-existing on `main`; found by the
+review of `refused-start-leaves-mounted` (2026-12-19). Small; pending the maintainer's order.
+
+### Four `engine/overlay.py` citations in `PLAN.md`'s rulings table point at the wrong lines
+
+**Seed:** [`issues/plan-ruling-citations-stale.md`](issues/plan-ruling-citations-stale.md) · `docs` · appetite small
+
+Rulings B, C, K and L cite `engine/overlay.py` lines that held other code already on `main` at
+`42bf58e`. Pre-existing; found by the review of `refused-start-leaves-mounted` (2026-12-19). Small;
+pending the maintainer's order.
+
 ## Queued: a mount a researcher can use
 
 The surface between the engine and a person on a cluster: a mount that starts, files that are theirs,
