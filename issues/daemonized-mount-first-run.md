@@ -27,6 +27,9 @@ directory holding it, and nothing has created that directory yet. The two places
 downstream of `Mount.start()` (`mount.py:205`): `ExclusiveLock.acquire()` at
 `src/terrace/state/db.py:181` and `OverlayEngine.start()` at `src/terrace/engine/overlay.py:98`, each
 calling `mkdir(parents=True, exist_ok=True)`.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, the `mount.py` lines above moved: `:364` is
+  `src/terrace/fuse/mount.py:384`, `:383` is `:403`, `:385` is `:405`, `:394` is `:414` and `:400` is
+  `:420`; `:205` holds.
 
 Measured: against a fresh `state =` path the documented command exits **1** with
 `FileNotFoundError: .../state/mount.log`; `mkdir -p` that directory first and the identical command
@@ -38,6 +41,8 @@ grandchild dies before that guard is reachable, the launching process's `os.read
 empty, and it exits 1 having learned nothing but that the pipe closed. The traceback is visible on the
 terminal only because the redirection is the very thing that failed and stderr is still attached — the
 one accidental mercy in the sequence.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, `mount.py:384-388` above is
+  `src/terrace/fuse/mount.py:404-408`.
 
 `-f` is unaffected: `Mount.run` calls `serve()` directly, and `serve` reaches `start()` with the
 directory created in the ordinary order.
@@ -48,6 +53,7 @@ directory created in the ordinary order.
 `Mount(spec, point, foreground=True, ...)`. `grep -rn '\.run()' tests/` returns nothing. The double
 fork, `setsid`, the readiness pipe and the stream redirection are executed by no test in the suite, so
 the branch every real user takes is the one branch nothing checks.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, `tests/fuse/test_mount.py:67` above is `:72`.
 
 ## Why it was deferred
 
@@ -87,6 +93,7 @@ Draft R-IDs, to be firmed up at promotion.
   and `breaker` that `tests/fuse/test_mount.py:67` already uses, or needs a real mount on Linux and so
   an `integration` marker, is a shaping question; if it is integration-only, say so in the criterion,
   because CI runs no integration job today (`issues/ci-integration-lane.md`).
+  - 2026-12-19: on the `refused-start-leaves-mounted` tree, `tests/fuse/test_mount.py:67` above is `:72`.
 
 ## Notes
 
@@ -115,10 +122,12 @@ Draft R-IDs, to be firmed up at promotion.
   the daemonized branch runs in no test. A draft criterion for shaping: the launching process SHALL
   exit 0 only once the kernel has mounted the session, and non-zero with the cause when the bind
   fails. libfuse calls the operations' `init` at that point, and the adapter defines none.
+  - 2026-12-19: on the `refused-start-leaves-mounted` tree, `mount.py:390` above is
+    `src/terrace/fuse/mount.py:410`, `:392` is `:412`, `:337-338` is `:357-358` and `:310` is `:330`.
 - 2026-12-18 (plan of `spec/refused-start-leaves-mounted/`): **a bind that fails settles `detached`
   where the start found `clean`, in the foreground too.** A FUSE session that fails after `Mount.start`
   returned is torn down by `_serve_after_start` through `shutdown(Shutdown.FORCE)`
-  (`src/terrace/fuse/mount.py:345-347`), which skips the rescue, settles `detached` and raises
+  (`src/terrace/fuse/mount.py:365-367`), which skips the rescue, settles `detached` and raises
   `MountError` with the cause. The overlay stays mountable, so that cycle leaves it out (its GOAL's
   non-goals). A bind that fails has served nothing, so there is nothing to rescue and `detached` is
   not a false promise there; a session that fails after serving is `FORCE`'s own gap

@@ -46,6 +46,8 @@ from the list rather than rediscovering it.
    is the product's differentiator** — a job that hits its wall clock loses nothing it could have
    saved, and pays nothing for data movement — and it needs its own R-ID rather than being inferred
    from the signal handlers.
+   - 2026-12-19: on the `refused-start-leaves-mounted` tree, `fuse/mount.py:278-283` above is `:298-303`,
+     `:255-257` is `:275-277` and `:366` is `:386`.
 5. **The job-script usage pattern.** Mount at the top, run, then either `umount` (drain), `umount
    --detach` (rescue and stop), or let the time limit do it, with `terrace commit` from a cheap job or
    a login node afterwards. Whether the mount runs in the foreground under the script's control or

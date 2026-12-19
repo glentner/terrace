@@ -41,12 +41,16 @@ every blocking operation inside a state bounded by a finite timeout, and `stop()
 killed the machine. A socket server written to that contract inherits the shutdown-latency bound the
 rest of the mount already has; one written as an ad-hoc daemon loop with a blocking `accept()` hangs
 the unmount forever, which leaves `shutdown_state = 'mounted'` and forces an audit on the next mount.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, `Mount.start` is
+  `src/terrace/fuse/mount.py:205-244`.
 
 The socket also has to be torn down as reliably as the pidfile. `Mount.shutdown`
 (`mount.py:249-263`) releases the lock and removes the pidfile in a `finally`; a socket file left
 behind by a crashed daemon has to be distinguishable by the client from a socket nobody is listening
 on, because those two cases mean different things to an operator — "no mount running" versus "mount
 running but unreachable" — and the second is a reason to go look at the daemon.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, `mount.py:249-263` above is
+  `src/terrace/fuse/mount.py:269-283`.
 
 Offline `status` needs a read-only engine construction path: attach the stack and read the catalog
 without `lifecycle.begin_mount`, which `OverlayEngine.start` calls unconditionally

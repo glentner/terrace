@@ -3,11 +3,11 @@ slug: refused-start-leaves-mounted
 title: A refused mount leaves the overlay as it found it
 kind: fix
 appetite: small
-status: blocked
+status: in_review
 branch: fix/refused-start-leaves-mounted
 base: main
 current_phase: done
-last_updated: '2026-12-18'
+last_updated: '2026-12-19'
 phases:
 - id: P1
   name: A start that does not become a mount puts the flag back; a refused first registration is forgotten
@@ -24,7 +24,7 @@ phases:
   parallel: false
   hammerable: false
   hill: uphill
-  verify: tools/lint.sh && uv run pytest -n auto -m unit && uv run pytest -m unit -q tests/engine/test_refused_start.py && uv run pytest -m unit -q tests/fuse/test_mount.py -k after_engine && git diff --quiet HEAD -- tests/state/test_lifecycle.py tests/state/test_survival.py tests/engine/test_namespace.py && git diff --quiet origin/main...HEAD -- tests/state/test_lifecycle.py tests/state/test_survival.py tests/engine/test_namespace.py
+  verify: tools/lint.sh && uv run pytest -n auto -m unit && uv run pytest -m unit -q tests/engine/test_refused_start.py && uv run pytest -m unit -q tests/fuse/test_mount.py -k after_engine && uv run pytest -m unit -q tests/test_cli.py -k refused_mount && git diff --quiet HEAD -- tests/state/test_lifecycle.py tests/state/test_survival.py tests/engine/test_namespace.py && git diff --quiet origin/main...HEAD -- tests/state/test_lifecycle.py tests/state/test_survival.py tests/engine/test_namespace.py
 - id: P2
   name: The foreground mount prints the refusal on every attempt
   status: done
@@ -220,6 +220,66 @@ stated; then make the source change (PLAN § 2; `research/prototype.patch` is th
   `src/terrace/fuse/mount.py`, `tests/engine/test_refused_start.py`, `tests/state/test_registry.py`,
   `tests/fuse/test_mount.py`, `tests/engine/test_archive_source.py`,
   `tests/engine/test_archive_readonly.py`, `AGENTS.md`.
+
+### Review cycle 1 remediation (amended 2026-12-19)
+
+Reopened for `REVIEW.md` cycle 1, G1–G4 (one class, G1–G3, R8's undo pinned only by its end state;
+G4, § 8's "a step that fails is logged and the rest still run" false when the pidfile step failed).
+`review.verdict` and `blocked_reason` stand until review cycle 2. The `verify:` is retuned to add
+P2's CLI step (P1 is reopened below a done P2): the one combined run stands in for P2's `verify:`,
+whose lint and unit steps it shares, and P2 stays done. The new tests carry `after_engine` in their
+names, so the gate's `-k after_engine` step selects them.
+
+- [x] The undo of a start that fails after the engine started, pinned over its whole domain in
+  `tests/fuse/test_mount.py::test_failure_after_engine_start_undoes_in_order`: the five steps after
+  the engine (the pidfile write, the write-back and eviction constructors, the write-back and eviction
+  starts) × the prior flag (`clean`, `detached`, an overlay the start created) × the cause (`OSError`
+  `ENOSPC`, `KeyboardInterrupt`), 30 cases. Each asserts the class and message, the undo order as
+  recorded (pumps → transfers → flag → database → pidfile → lock), the flag back at its prior, no new
+  worker thread alive, the lock free and no pidfile; then a second start with the cause kept raises
+  the same class and message and leaves the same flag, and one without it starts.
+- [x] `Mount.start`'s undo makes the § 8 sentence true by construction (G4): each step
+  (`_stop_pumps`, `engine.abandon`, `_remove_pidfile`, `lock.release`) runs under its own guard
+  against `BaseException`, so a failure, an interrupt included, is logged and noted on the original,
+  the rest still run, the lock is released last, and the original is raised. The docstring says the
+  same; the § 8 text is unchanged. Lead test first,
+  `tests/fuse/test_mount.py::test_undo_step_failure_after_engine_start_lets_the_rest_run`, each step
+  failing with an error and with an interrupt (8 cases): on the reviewed code all 8 failed, 7 on
+  behaviour (the interrupt raised in place of the original, the lock held, the flag `mounted`, no
+  note) and `engine-error` on the note's wording only, since that code already guarded `abandon`
+  against an `Exception`.
+- [x] A mutant sweep over `Mount.start`'s undo, `OverlayEngine.abandon`, `_settle` and the engine
+  start's handler, every mutant against the full unit gate, each killed or recorded as equivalent
+  with its reason (the clause table below names the killing tests).
+- [x] Every `file:line` citation outside `spec/` that was right on `42bf58e` and that this branch
+  moved is re-anchored: in place in `PLAN.md` and in this cycle's own note
+  (`issues/daemonized-mount-first-run.md`, 2026-12-18); in landed seeds by a dated line beneath the
+  cite (code-build Step 2.3), the historical text left as it was. Citations already wrong on the
+  base are left alone.
+- [x] `AGENTS.md`: the figures this round moves (§ *Commands*, § *Repository map*'s `tests/` row,
+  § *Conventions*' integration-gate line, § *Verification*).
+
+**Clause table.** Each `start` clause of `AGENTS.md` § 8's `shutdown()`/`start()` bullet, and the
+test that fails when it is false (node ids in `tests/fuse/test_mount.py`; `[*]` is every case). The
+last column names the mutants of the final sweep that make the clause false and that test kills.
+
+| Clause | Test that fails when it is false | Mutants |
+|---|---|---|
+| `start()` orders lock → engine → pidfile → pumps | `test_second_mount_is_locked_out` (engine after the lock); `test_failure_after_engine_start_is_undone[pidfile]` (pidfile before the pumps) | O2; O1 |
+| a failure after the engine started is undone: the pumps stopped, the engine abandoned, the pidfile removed, the lock released last, in that order | `test_failure_after_engine_start_undoes_in_order[*]` | M2, M4, M6, S1, S2, D1–D4, A7, A9 |
+| the flag put back as `start` read it | `test_failure_after_engine_start_undoes_in_order[*-detached-*]`, `[*-created-*]` | M3, A1, A2, A3, E2 |
+| so the settle commits under the lock | `test_failure_after_engine_start_undoes_in_order[*]` (`flag` recorded before `lock`) | M2 |
+| a step that fails is logged | `test_undo_step_failure_after_engine_start_lets_the_rest_run[*]` | L1 |
+| and the rest still run (an interrupt in a step included, the docstring's clause) | `test_undo_step_failure_after_engine_start_lets_the_rest_run[*-error]`; `[*-interrupt]` | G2, G3; G1 |
+| the original exception is the one raised (a failed step noted on it, the docstring's clause) | `test_undo_step_failure_after_engine_start_lets_the_rest_run[*]`; `test_failure_after_engine_start_undoes_in_order[*-interrupt]` for an interrupt as the cause | G4, G5, G6; M10 |
+| when the transfers do not stop, the flag stays `mounted` | `test_failure_after_engine_start_fails_closed` | A4, A5, A6 |
+
+The sweep's script is `.local/refused-start-leaves-mounted/remediation1/sweep.py` (gitignored): 41
+mutants over `Mount.start`, `OverlayEngine.abandon`, `_settle` and the engine start's handler, each
+against the full unit gate. One survives, as an equivalent: A10 drops `abandon`'s `if not
+self.started: return`, and the only caller, `Mount.start`, calls `abandon` only once `engine.start`
+has returned, so the guard is never taken on a reachable path. Adding the log assertion (L1's
+killer) was the last test change; the final sweep ran after it.
 
 ## Phase P2 — The foreground mount prints the refusal on every attempt
 **Satisfies:** R7 · **Depends on:** P1

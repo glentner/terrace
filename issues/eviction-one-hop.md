@@ -141,4 +141,6 @@ Draft R-IDs, to be firmed up at promotion.
   All four cases were measured by that cycle's second and third reviews. A bundle larger than the
   durable tier's low watermark keeps the tier above it, so that tier's clean copies are evicted on every
   tick, though reads still succeed.
+  - 2026-12-19: on the `refused-start-leaves-mounted` tree, `engine/overlay.py:187-188` above is
+    `:202-203`.
 - Found by: comparing the maintainer's user story of 2026-11-11 with the tree at `64faf27`.

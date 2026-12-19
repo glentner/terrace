@@ -33,6 +33,8 @@ else:
 falls straight through to `engine.stop('detached')` with whatever was still queued left exactly
 where it was — on `/tmp`, on `/dev/shm`, on whatever node-scope tier the scheduler had not yet
 reached.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, `mount.py:252-259` above is
+  `src/terrace/fuse/mount.py:272-279`.
 
 **Losing the data is not the worst part; the state string is.** `shutdown_state` is a three-valued
 dirty bit, and `detached` is a promise: `PLAN.md:286` — "Metadata is consistent — no audit needed" —
@@ -51,6 +53,8 @@ second SIGINT from inside the first `commit_upstream`, and then asserts `settled
 about the second file, which is the one that was lost. The behaviour is pinned rather than caught.
 No probe was needed to confirm the defect: the branch is five lines and the repository's own test
 demonstrates the outcome.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, `tests/fuse/test_mount.py:182-206` above is
+  `:187-211`.
 
 Two related gaps live in the same five lines and belong in the same cycle.
 
@@ -181,6 +185,8 @@ the KB's EARS notes).
     single promise. The residency rows already say which dirty copies sit on a node-scope tier and
     `overlay.host` says which node, so `detached` can mean the first alone and `commit` can read the
     second.
+    - 2026-12-19: on the `refused-start-leaves-mounted` tree, `mount.py:258-259` above is
+      `src/terrace/fuse/mount.py:278-279`.
   - **The shutdown is a state machine held in a latched mode, a counter and an event** (`_mode`,
     `_sigint`, `_stop`). Declared as one (serving, draining, rescuing, settled, and the signal each
     transition takes), the missing transition from a cancelled drain to a rescue is a hole in a table
@@ -214,6 +220,9 @@ the KB's EARS notes).
   leaves nothing a node-scope tier is needed for, so it should end with no residency recorded on one, and
   a mount should treat an empty node-scope tier with no residency against it as a fresh tier and not as a
   loss. This is the detach lifecycle's main path, and today it ends in an audit that does not exist.
+  - 2026-12-19: on the `refused-start-leaves-mounted` tree, `registry.py:118-139` above is
+    `src/terrace/state/registry.py:119-154`: `_attach` and the marker check it now calls,
+    `_marker_status`.
 - 2026-11-16 (`spec/plan-the-bundle-loop/`, signed by the maintainer 2026-11-15): the root `PLAN.md`
   records the definition above as Ruling E (§ *Decisions*; § *Lifecycle and recovery* → *Shutdown*),
   and `AGENTS.md` § 8 carries a note *Scheduled to change* and a row naming this seed beside the
@@ -233,6 +242,8 @@ the KB's EARS notes).
     the drain runs on with no bound. A `terrace umount` followed by a scheduler's time-limit signal
     ends in the kill, and the overlay is left `mounted`. Measured: after `_on_sigint()` then
     `_on_sigterm()`, `mode=Shutdown.DRAIN` and the count is 1.
+    - 2026-12-19: on the `refused-start-leaves-mounted` tree, `mount.py:280` above is
+      `src/terrace/fuse/mount.py:300`.
   - **One file that cannot commit aborts the drain or the rescue.** `shutdown` runs either inside a
     `try` whose `finally` releases the lock and drops the pidfile (`mount.py:251-264`). An exception
     from one file's commit skips `engine.stop`: nothing is settled, the files behind it are never
@@ -242,6 +253,8 @@ the KB's EARS notes).
     shutdown raised OSError: [Errno 28] No space left on device
     on the source: []; shutdown_state=mounted; pidfile=False
     ```
+    - 2026-12-19: on the `refused-start-leaves-mounted` tree, `mount.py:251-264` above is
+      `src/terrace/fuse/mount.py:271-284`.
   - **A clean unmount strands the next node as a detach does.** The note of 2026-11-11 above is not
     limited to a soft unmount. After a complete drain that settles `clean`, the node-scope tiers still
     hold clean copies and their residency rows, and a mount where those tiers are empty is refused.

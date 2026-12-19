@@ -17,6 +17,8 @@ On a shutdown signal, `_serve_after_start` breaks the FUSE loop by unmounting th
 the FUSE thread, and only then calls `shutdown` (`src/terrace/fuse/mount.py:340-348`). `unmount` tries
 `fusermount3 -u`, `fusermount -u` and `umount` (`mount.py:71`), none of them lazy. Each refuses a mount
 point in use: a process with a file open below it, or with its working directory inside it.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, `mount.py:340-348` above is
+  `src/terrace/fuse/mount.py:360-368`.
 
 When they refuse, `_break_loop` logs the `MountError` and returns (`mount.py:321-327`). The wait loop
 has already left, and `fuse_thread.join()` (`mount.py:344`) waits on a loop nothing will end. The
@@ -27,6 +29,8 @@ daemon is then half shut:
 - `terrace umount` polls for the pidfile to go away and never returns (`_wait_for_unmount`,
   `mount.py:96`);
 - the only thing that ends it is SIGKILL, which leaves `shutdown_state = mounted`.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, `mount.py:321-327` above is
+  `src/terrace/fuse/mount.py:341-347`, and `mount.py:344` is `:364`.
 
 No drain and no rescue runs. This is the case the detach lifecycle exists for. At a batch job's time
 limit the scheduler signals the job's processes together; the daemon reacts within half a second,

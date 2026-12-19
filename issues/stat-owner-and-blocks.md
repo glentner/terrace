@@ -22,6 +22,8 @@ created entry its creator; an adopted one kept this line. The mount passes no `d
 (`src/terrace/fuse/mount.py:310`), so the kernel does not enforce the owner and the user can still
 read. What breaks is what tools read: `ls -l`, a copy that preserves ownership, and any tool that
 refuses a tree it does not own.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, `mount.py:310` above is
+  `src/terrace/fuse/mount.py:330`.
 
 **Directory times.** `S3Tier.stat` reports every directory with `mtime=0.0`
 (`src/terrace/tier/s3.py:122`, `:130`), and the catalog records it, so each directory of an S3 source

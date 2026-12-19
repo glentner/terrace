@@ -211,9 +211,12 @@ class Mount:
         failed mount leaves nothing held. A failure after the engine started is
         undone in this order: the pumps stopped, the engine abandoned with its
         flag put back as it found it, the pidfile removed, and the lock released
-        last, so the flag commits under the lock. A step of the undo that fails
-        is logged and the rest still run, and the original exception is the one
-        raised.
+        last, so the flag commits under the lock. A step of the undo that
+        raises, an interrupt included, is logged and noted on the original
+        exception, the rest still run, and the original exception is the one
+        raised. A flag the undo did not put back (the transfers did not stop,
+        or the engine was not abandoned) stays `mounted`: the next start reads
+        a crash.
         """
         self._validate()
         self.lock.acquire()
@@ -229,15 +232,14 @@ class Mount:
             self.writeback.start()
             self.eviction.start()
         except BaseException as refusal:
-            try:
-                self._stop_pumps()
-                self.engine.abandon(refusal)
-            except Exception as error:
-                log.error(f'Could not stop the engine of a failed mount: {error}')
-                refusal.add_note(f'engine not stopped: {error}')
-            finally:
-                self._remove_pidfile()
-                self.lock.release()
+            # Each step runs whatever the one before it raised, an interrupt included; the lock goes last.
+            for step, undo, args in (('pumps', self._stop_pumps, ()), ('engine', self.engine.abandon, (refusal,)),
+                                     ('pidfile', self._remove_pidfile, ()), ('lock', self.lock.release, ())):
+                try:
+                    undo(*args)
+                except BaseException as error:
+                    log.error(f'Could not undo the {step} of a failed mount: {error!r}')
+                    refusal.add_note(f'{step} not undone: {error!r}')
             raise
         log.info(f'Mounted {self.spec.name!r} at {self.mountpoint}')
 

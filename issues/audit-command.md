@@ -38,6 +38,9 @@ database is intact and authoritative, and no shipped command will act on it. `PL
 the opposite: "`terrace mount` runs the same code automatically whenever `shutdown_state != clean`".
 - 2026-11-06: `overlay.py:108` above holds at `141aa86`; on the `deferred-rename-source-orphan` tree
   the `begin_mount` call is at `src/terrace/engine/overlay.py:117`.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, `mount.py:213-215` above is
+  `src/terrace/fuse/mount.py:222-224`. `Mount.start` there releases the lock and re-raises: it still does
+  not catch `CrashDetected`.
 
 The behavior is pinned as intended by `tests/engine/test_namespace.py:46`, which fakes a death and
 asserts the raise. It is also pinned in a way that shows exactly what is missing:

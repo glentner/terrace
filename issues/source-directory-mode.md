@@ -17,6 +17,8 @@ whatever its kind. A promotion then creates the file's ancestors on the stage wi
 (`materialize_dirs`, `src/terrace/engine/transfer.py:40`, through `PosixTier.mkdir`, which sets the exact
 bits, `src/terrace/tier/posix.py:192`). A stage directory of `0o644` cannot be searched, so the promotion
 of any file below it fails `EACCES` for a user who is not root.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, `overlay.py:356` above is
+  `src/terrace/engine/overlay.py:400`.
 
 - **An S3 source.** `S3Tier` reports every directory with no mode (`src/terrace/tier/s3.py:122`, `:130`,
   `:149`), so each is cataloged `0o644`, and opening a file one level down or deeper fails as above.

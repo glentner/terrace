@@ -11,13 +11,14 @@ from typing import List, Optional, Tuple
 import os
 import json
 import errno
+import logging
 import signal
 import socket
 import threading
 from pathlib import Path
 
 # External libs
-from pytest import MonkeyPatch, mark, raises, fixture
+from pytest import LogCaptureFixture, MonkeyPatch, mark, raises, fixture
 
 # Internal libs
 from terrace.state.db import Database, DatabaseLocked, ExclusiveLock
@@ -252,10 +253,10 @@ def record_pumps(monkeypatch: MonkeyPatch) -> List:
 
 
 def raised(mount: Mount) -> Tuple[str, str]:
-    """The class and message `mount.start()` raises."""
+    """The class and message `mount.start()` raises, an interrupt included."""
     try:
         mount.start()
-    except Exception as error:
+    except BaseException as error:
         return type(error).__name__, error.strerror if isinstance(error, OSError) else str(error)
     return 'started', ''
 
@@ -345,6 +346,158 @@ def test_interrupt_during_engine_start_releases_the_lock(tmp_path: Path, mountpo
     following = ExclusiveLock(mount.lock.path)
     following.acquire()
     following.release()
+
+
+def interrupt(*args, **kwargs) -> None:
+    raise KeyboardInterrupt
+
+
+# cause: the raise, and the class and message it leaves `Mount.start` with
+CAUSES = {
+    'no-space': (no_space, ('OSError', os.strerror(errno.ENOSPC))),
+    'interrupt': (interrupt, ('KeyboardInterrupt', '')),
+}
+
+# Every step `Mount.start` takes after the engine started, in its order.
+POINTS = ('pidfile', 'writeback-init', 'eviction-init', 'writeback-start', 'eviction-start')
+
+# The undo's steps as the recorder names them, in the order a failed start must take them.
+UNDO_ORDER = ['pumps', 'transfers', 'flag', 'db', 'pidfile', 'lock']
+
+
+def arm(monkeypatch: MonkeyPatch, point: str, failure) -> List[bool]:
+    """Make `point` raise through `failure` while the returned switch is on; off, the point runs as written."""
+    armed = [True]
+    kind = EvictionManager if point.startswith('eviction') else WritebackScheduler
+    if point.endswith('-init'):
+        def build(*args, **kwargs):
+            if armed[0]:
+                failure()
+            return kind(*args, **kwargs)
+        monkeypatch.setattr(f'terrace.fuse.mount.{kind.__name__}', build)
+        return armed
+    owner, attribute = (Mount, '_write_pidfile') if point == 'pidfile' else (kind, 'start')
+    original = getattr(owner, attribute)
+
+    def wrapped(self, *args, **kwargs):
+        if armed[0]:
+            failure()
+        return original(self, *args, **kwargs)
+    monkeypatch.setattr(owner, attribute, wrapped)
+    return armed
+
+
+def record_undo(monkeypatch: MonkeyPatch) -> List[str]:
+    """Every call to an undo step, by name, in the order made (the caller clears it before the start it watches)."""
+    steps: List[str] = []
+    for owner, attribute, label in ((Mount, '_stop_pumps', 'pumps'), (TransferPool, 'stop', 'transfers'),
+                                    (Lifecycle, 'end_mount', 'flag'), (Database, 'close', 'db'),
+                                    (Mount, '_remove_pidfile', 'pidfile'), (ExclusiveLock, 'release', 'lock')):
+        def wrapped(*args, original=getattr(owner, attribute), label=label, **kwargs):
+            steps.append(label)
+            return original(*args, **kwargs)
+        monkeypatch.setattr(owner, attribute, wrapped)
+    return steps
+
+
+@mark.parametrize('cause', list(CAUSES))
+@mark.parametrize('prior', ['clean', 'detached', 'created'])
+@mark.parametrize('point', POINTS)
+def test_failure_after_engine_start_undoes_in_order(tmp_path: Path, mountpoint: Path, clock: Clock,
+                                                    monkeypatch: MonkeyPatch, point: str, prior: str,
+                                                    cause: str) -> None:
+    """
+    Whichever step after the engine fails, from whichever flag the start read and for an interrupt as for an
+    error, the undo stops the pumps, the transfers, puts the flag back, closes the database, drops the pidfile and
+    frees the lock, in that order, and leaves no worker running. A second start with the cause kept fails the
+    same way and leaves the same flag; one without it starts.
+    """
+    failure, expected = CAUSES[cause]
+    mount, _ = make_mount(tmp_path, mountpoint, clock)
+    if prior != 'created':                                # 'created': the failed start is the overlay's first
+        engine = OverlayEngine(mount.spec, clock=Clock())
+        engine.start()
+        engine.stop(prior)
+    settles = 'clean' if prior == 'created' else prior
+    armed = arm(monkeypatch, point, failure)
+    steps = record_undo(monkeypatch)
+    before = set(threading.enumerate())
+    try:
+        steps.clear()
+        first = raised(mount)
+        undo = list(steps)
+        left = {'flag': settled_state(mount.spec.state), 'engine started': mount.engine.started,
+                'pidfile': mount.pidfile.exists(), 'lock held': mount.lock.held,
+                'workers': [thread.name for thread in threading.enumerate()
+                            if thread not in before and thread.is_alive()]}
+        second, _ = make_mount(tmp_path, mountpoint, Clock())
+        again = raised(second)
+        flag_again = settled_state(mount.spec.state)
+    finally:
+        mount.shutdown(Shutdown.FORCE)                    # a no-op once the failed start undid itself
+    assert (first, undo, left) == (expected, UNDO_ORDER, {'flag': settles, 'engine started': False,
+                                                          'pidfile': False, 'lock held': False, 'workers': []})
+    assert (again, flag_again) == (expected, settles)
+    armed[0] = False
+    third, _ = make_mount(tmp_path, mountpoint, Clock())
+    third.start()
+    assert settled_state(third.spec.state) == 'mounted'
+    third.shutdown(Shutdown.DRAIN)
+    assert settled_state(third.spec.state) == 'clean'
+
+
+def stuck(error: BaseException):
+    """A stand-in for an undo step that raises `error` without doing its work."""
+    def step(*args, **kwargs) -> None:
+        raise error
+    return step
+
+
+# step: where the undo step lives on a mount, and the flag left once the undo is over (the settle is the engine's)
+UNDO_STEPS = {
+    'pumps': (lambda mount: (mount, '_stop_pumps'), 'clean'),
+    'engine': (lambda mount: (mount.engine, 'abandon'), 'mounted'),
+    'pidfile': (lambda mount: (mount, '_remove_pidfile'), 'clean'),
+    'lock': (lambda mount: (mount.lock, 'release'), 'clean'),
+}
+
+
+@mark.parametrize('error', [RuntimeError('step stuck'), KeyboardInterrupt()], ids=['error', 'interrupt'])
+@mark.parametrize('step', list(UNDO_STEPS))
+def test_undo_step_failure_after_engine_start_lets_the_rest_run(tmp_path: Path, mountpoint: Path, clock: Clock,
+                                                                monkeypatch: MonkeyPatch, caplog: LogCaptureFixture,
+                                                                step: str, error: BaseException) -> None:
+    """
+    A step of the undo that raises, an interrupt included, is logged and noted on the original exception and the
+    rest still run: the original leaves `Mount.start`, the flag holds what the settle left (still `mounted` when
+    the engine was not abandoned), no pidfile stays, and the lock is free unless its own release was the step that
+    failed.
+    """
+    where, settles = UNDO_STEPS[step]
+    monkeypatch.setattr(Mount, '_write_pidfile', no_space)
+    mount, _ = make_mount(tmp_path, mountpoint, clock)
+    monkeypatch.setattr(*where(mount), stuck(error))
+    refusal: Optional[BaseException] = None
+    try:
+        try:
+            mount.start()
+        except BaseException as caught:
+            refusal = caught
+        left = {'flag': settled_state(mount.spec.state), 'pidfile': mount.pidfile.exists(),
+                'lock held': mount.lock.held, 'engine started': mount.engine.started}
+    finally:
+        if mount.lock.held:
+            ExclusiveLock.release(mount.lock)
+        if mount.engine.started:
+            mount.engine.transfers.stop()
+            mount.engine.db.close()
+    seen = {'raised': (type(refusal).__name__, getattr(refusal, 'errno', None)),
+            'notes': getattr(refusal, '__notes__', []), **left,
+            'logged': [record.getMessage() for record in caplog.records
+                       if record.name == 'terrace.fuse.mount' and record.levelno == logging.ERROR]}
+    assert seen == {'raised': ('OSError', errno.ENOSPC), 'notes': [f'{step} not undone: {error!r}'],
+                    'logged': [f'Could not undo the {step} of a failed mount: {error!r}'],
+                    'flag': settles, 'pidfile': False, 'lock held': step == 'lock', 'engine started': step == 'engine'}
 
 # -- umount command (request_shutdown) ------------------------------------------------------------------------
 

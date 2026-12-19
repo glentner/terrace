@@ -48,6 +48,9 @@ missing is everything around them:
   `issues/audit-command.md` introduces.
   - 2026-11-06: `overlay.py:108` above holds at `141aa86`; on the `deferred-rename-source-orphan`
     tree the `begin_mount` call is at `src/terrace/engine/overlay.py:117`.
+  - 2026-12-19: on the `refused-start-leaves-mounted` tree, `Mount.start`'s lock → engine → work ordering
+    is `src/terrace/fuse/mount.py:221-243`, and its compensating handlers now also undo a failure after
+    the engine started.
 * **The audit hand-off.** After a detach, commit proceeds directly: metadata is trusted, no walk.
   After a crash it runs the audit first, automatically. Neither branch can be written before the
   audit exists, and the branch condition is the `shutdown_state` value `fuse/mount.py` settles —

@@ -19,6 +19,9 @@ attaches a single tier (`:139-159`). `begin_mount` commits `shutdown_state = 'mo
 still set: a marker that is not `OK` (`overlay.py:158`), a source root that does not exist (`:150`),
 `SpecDrift` from the registry, a store that cannot be reached when an S3 marker is read. `Mount.start`
 releases the lock and re-raises (`src/terrace/fuse/mount.py:213-218`). Nothing settles the flag.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, the cycle this seed became, the engine's handler
+  in `Mount.start` is `src/terrace/fuse/mount.py:222-227`, and `OverlayEngine.start` puts the flag back
+  before the refusal leaves it.
 
 The next attempt then raises `CrashDetected` from `begin_mount`, whatever refused the first one. The
 audit that would clear it does not exist (`issues/audit-command.md`), so one refused mount makes the
@@ -29,6 +32,8 @@ The ordinary sequence on a cluster reaches it. A job mounts on one node and unmo
 job mounts on another node, whose node-scope tiers are empty; the marker check refuses
 (`src/terrace/state/registry.py:136`, and see the 2026-12-16 note in `issues/shutdown-rescue-gaps.md`).
 From then on every mount is refused as a crash, the first node included.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, the check `registry.py:136` cites is
+  `src/terrace/state/registry.py:150-151`, in `TierRegistry._marker_status`.
 
 Reproduction, on the engine with no mount (`tests/engine/conftest.py` helpers), a three-tier POSIX
 stack, Python 3.15.2 on macOS, `main` at `184115f`:

@@ -40,6 +40,8 @@ The status is implemented, tested and turned into an `EngineError` by `src/terra
 so it reads as a live safety check on a code path that has never fired. Whatever operation was meant to
 bump it — a deliberate tier reset, a re-register after an evaporation — does not exist. **Unbuilt
 work**; the risk is that a future reader trusts the mismatch branch as exercised.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, `tests/state/test_registry.py:92-97` above is
+  `:94-99`.
 
 **3. `intent.temp_name` is dead, and the temps that exist are recognized inconsistently.**
 `Journal.begin` writes the column when the caller passes `temp_for`

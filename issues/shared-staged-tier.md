@@ -110,4 +110,6 @@ Draft R-IDs, to be firmed up at promotion.
 - 2026-11-16 (`spec/plan-the-bundle-loop/`, review cycle 1): the tests that assert a marker names one overlay and a second overlay
   reads it as foreign are `tests/state/test_registry.py:136` and `tests/state/test_lifecycle.py:133`; they
   change with the marker.
+  - 2026-12-19: on the `refused-start-leaves-mounted` tree, `tests/state/test_registry.py:136` above is
+    `:138`.
 - Found by: the maintainer's ruling of 2026-11-11.

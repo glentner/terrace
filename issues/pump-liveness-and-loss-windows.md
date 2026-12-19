@@ -21,6 +21,8 @@ one line, and exits the loop. The exception surfaces only on `join`
 only liveness the process watches. When the unmount finally arrives, `Mount._stop_pumps` wraps
 `pump.stop()` in `try/except Exception` and logs — deliberately, with a comment
 (`src/terrace/fuse/mount.py:226-235`).
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, `mount.py:339` above is
+  `src/terrace/fuse/mount.py:359`, and `:226-235` is `:246-255`.
 
 Neither pump isolates a failure to the item that caused it. `WritebackScheduler.on_commit` iterates
 `self._due` calling `self.engine.commit_row(row)` with no guard
@@ -41,6 +43,10 @@ status`, the natural place to surface it, is a stub. A related gap sits one line
 `.start()` calls at `src/terrace/fuse/mount.py:222-223` are outside the compensating `except` that
 releases the lock, so a pump that fails to start leaves the lock held, the pidfile on disk and
 `shutdown_state = mounted`.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, the two `.start()` calls are
+  `src/terrace/fuse/mount.py:232-233`, inside the handler that undoes a start that fails after the engine
+  started (the pumps, the engine, the pidfile, then the lock), so a pump that fails to start leaves the
+  lock free, no pidfile and the flag as the start found it.
 
 This is a **live defect on `main`**, latent rather than reproduced: the audit read the paths and
 confirmed there is no supervisor, no restart, and no per-item error isolation, but did not kill a pump
@@ -60,6 +66,9 @@ bytes reaching a durable upstream tier; paths in the third column are relative t
 | **Dead write-back pump** | **unbounded and unreported** | `fsm.py:81-83`, `mount.py:339` |
 | Second SIGINT mid-drain | the remainder stays queued | `drain.py:98-105`, `mount.py:253-254` |
 | Scan-to-commit skew | one commit pass; commits *early*, never late | `writeback.py:107-118` |
+
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, the `mount.py` cites in the table moved: `:256`
+  is `:276`, `:256-257` is `:276-277`, `:339` is `:359` and `:253-254` is `:273-274`.
 
 Rows three, four and six belong to `issues/shutdown-rescue-gaps.md`, not to this cycle. This cycle owns
 rows two and five.
@@ -94,6 +103,8 @@ is true of the two `tick` values (`writeback_tick=1.0`, `evict_tick=5.0` at
 `src/terrace/fuse/mount.py:154`), which are constructor arguments with no configuration surface. This one
 is **unbuilt work**, not a defect: the code does what it says, and the documentation says something
 else.
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, `mount.py:221` above is
+  `src/terrace/fuse/mount.py:231`; `:154` holds.
 
 ## Why it was deferred
 

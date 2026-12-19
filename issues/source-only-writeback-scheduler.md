@@ -18,6 +18,9 @@ source tier's name) at its first scan after any namespace op, and its thread die
 `[[tier]]` is valid: `OverlaySpec.from_data` requires at least one (`src/terrace/tier/spec.py:296-297`), and
 `_validate_stack` asks only that the first be the source (`src/terrace/tier/spec.py:311-314`). The mount
 starts the scheduler whatever the stack (`src/terrace/fuse/mount.py:220-223`).
+- 2026-12-19: on the `refused-start-leaves-mounted` tree, `mount.py:220-223` above is
+  `src/terrace/fuse/mount.py:230-233`, inside the handler that undoes a start that fails after the engine
+  started.
 
 `boundary_policies` keys each boundary by the tier receiving the commit, and builds one entry per stage
 (`src/terrace/engine/writeback.py:35-36`); with no stage the table is empty. Namespace rows are queued

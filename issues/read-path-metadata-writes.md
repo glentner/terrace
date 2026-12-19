@@ -95,6 +95,8 @@ Draft R-IDs, to be firmed up at promotion.
 - The kernel can cache attributes and directory entries so that repeated `getattr` calls never reach
   the daemon. The mount passes no cache timeouts (`src/terrace/fuse/mount.py:310`); what is safe to
   cache follows from the single-mount rule and is worth one criterion at shaping.
+  - 2026-12-19: on the `refused-start-leaves-mounted` tree, `mount.py:310` above is
+    `src/terrace/fuse/mount.py:330`.
 - `PLAN.md` § *Future work* lists a kernel-passthrough adapter. With read-only handles on resident
   copies it would take the daemon out of `read` entirely; the binding in use does not expose it.
 - 2026-11-12 (`racing-write-marked-clean`): every `write` and `truncate` through a handle now takes the
