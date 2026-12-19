@@ -158,6 +158,17 @@ and a sweep runs many jobs over one dataset; `shared-staged-tier` takes that up.
 (`local-bundle-loop`). The seed's notes add the case the assessment measured: a mount on a second node
 after a clean unmount is refused, and for a read-only mount the rule that admits it is complete.
 
+### A first start refused after its archive enlists keeps the archive it refused
+
+**Seed:** [`issues/refused-archive-first-start.md`](issues/refused-archive-first-start.md) · `fix` · appetite small
+
+A first-ever start records an archive source's signature before it reads the archive. When the read
+then fails (a truncated ZIP, measured), the start is refused, and once the whole archive is in place
+every later start is refused as a changed archive, with no command to re-record it. A download cut
+short on a first mount reaches it. Found as an observation by the review of `refused-start-leaves-mounted`
+(2026-12-18), outside that cycle's GOAL. Placed at the end of this section pending the maintainer's
+order.
+
 ## Queued: the bundle loop, driven locally
 
 What sets the project apart, built as one thin slice before any part of it is hardened: a dataset
@@ -395,6 +406,16 @@ landing in a few-bytecode window of that setup or restore leaves the helper's ha
 on a closed descriptor, in an in-process caller. Reached only by injecting a signal at that point;
 teardown stays complete (review of `local-bundle-loop`, 2026-11-16). Small, and independent of the
 order above.
+
+### An explicit pytest file list can lose the engine fixtures
+
+**Seed:** [`issues/test-file-list-loses-fixtures.md`](issues/test-file-list-loses-fixtures.md) · `test` · appetite small
+
+Some explicit lists of test files that leave `tests/engine/` and come back lose
+`tests/engine/conftest.py`'s fixtures for the engine file named last (17 errors, `fixture 'engine' not
+found`); the same files in another order pass. The run goes red, not hollow, but a narrowed gate or a
+mutant run over such a list misreads it. Pre-existing on `main`; found by the review of
+`refused-start-leaves-mounted` (2026-12-18). Small, and independent of the order above.
 
 ## Queued: the lifecycle around the loop
 
