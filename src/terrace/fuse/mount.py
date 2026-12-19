@@ -207,20 +207,38 @@ class Mount:
         Bring the overlay up: take the exclusive lock, start the engine (markers
         verified, `shutdown_state = mounted`), write the pidfile, and start the
         write-back and eviction pumps. Releases the lock if the engine fails to
-        start so a failed mount leaves nothing held.
+        start, an interrupt included (the engine has put its flag back), so a
+        failed mount leaves nothing held. A failure after the engine started is
+        undone in this order: the pumps stopped, the engine abandoned with its
+        flag put back as it found it, the pidfile removed, and the lock released
+        last, so the flag commits under the lock. A step of the undo that fails
+        is logged and the rest still run, and the original exception is the one
+        raised.
         """
         self._validate()
         self.lock.acquire()
         try:
             self.engine.start()
-        except Exception:
+        except BaseException:
             self.lock.release()
             raise
-        self._write_pidfile()
-        self.writeback = WritebackScheduler(self.engine, tick=self.writeback_tick)
-        self.eviction = EvictionManager(self.engine, tick=self.evict_tick)
-        self.writeback.start()
-        self.eviction.start()
+        try:
+            self._write_pidfile()
+            self.writeback = WritebackScheduler(self.engine, tick=self.writeback_tick)
+            self.eviction = EvictionManager(self.engine, tick=self.evict_tick)
+            self.writeback.start()
+            self.eviction.start()
+        except BaseException as refusal:
+            try:
+                self._stop_pumps()
+                self.engine.abandon(refusal)
+            except Exception as error:
+                log.error(f'Could not stop the engine of a failed mount: {error}')
+                refusal.add_note(f'engine not stopped: {error}')
+            finally:
+                self._remove_pidfile()
+                self.lock.release()
+            raise
         log.info(f'Mounted {self.spec.name!r} at {self.mountpoint}')
 
     def _stop_pumps(self) -> None:

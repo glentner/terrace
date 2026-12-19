@@ -145,8 +145,9 @@ except BaseException as refusal:
   so stopping a pump whose `start()` raised is a no-op; `_stop_pumps` already logs a pump's error and
   goes on.
 - **`BaseException`.** R8 reads "any exception", as R1 does. The existing handler around
-  `engine.start()` catches `Exception` only and stays as it is; R8 covers only what follows the
-  engine's return.
+  `engine.start()` catches `BaseException` too (a build ruling, 2026-12-18): the engine settles the
+  flag on an interrupt, and a handler that caught `Exception` only left the lock held in the process.
+  R8 covers only what follows the engine's return.
 - **Outside R8.** A FUSE session that fails after `Mount.start` returned is torn down by
   `shutdown(FORCE)` and settles `detached` (GOAL non-goal; the 2026-12-18 note in
   `issues/daemonized-mount-first-run.md`).
@@ -219,22 +220,22 @@ cycle worktree (gitignored); the text it adds and the line it removes are these.
 
 § *High-blast-radius paths*, the long table. The `_attach` row reads:
 
-> | `state/registry.py` — `_attach`, `_marker_status`, `_forget` | The only thing standing between an evaporated tier and silent re-adoption of its residency rows. `_forget` removes a registration only when the same call inserted it and its marker did not attach; keyed on anything wider, it unregisters a known tier, and the next start re-marks an evaporated one. |
+> | `state/registry.py` — `_attach`, `_marker_status`, `_forget` | The only thing standing between an evaporated tier and silent re-adoption of its residency rows. `_attach` calls `_forget` only for a registration the same call inserted whose marker did not attach; keyed on anything wider, it unregisters a known tier, and the next start re-marks an evaporated one. |
 
 A new row after the `_stage_bundle` row:
 
-> | `engine/overlay.py` — `start`, `_settle`, `abandon` | The span of the crash gate. `begin_mount` commits `mounted` before the first tier attaches, and only a start that raises, or a mount that fails before it serves, puts the flag back, to the value `start` read. Setting the flag after the tiers attach turns a kill during `start` into a clean mount over a half-attached stack; settling it on any other path hides a crash. |
+> | `engine/overlay.py` — `start`, `_settle`, `abandon` | The span of the crash gate. `begin_mount` commits `mounted` before the first tier attaches, and only a start that raises, or a `Mount.start` that fails after the engine started, puts the flag back, to the value `start` read. Setting the flag after the tiers attach turns a kill during `start` into a clean mount over a half-attached stack; settling it on any other path hides a crash. |
 
 The `fuse/mount.py` row reads:
 
-> | `fuse/mount.py` — `start`, `shutdown`, `_on_sigint`, `_on_sigterm`, `_serve_after_start`, `_daemonize_and_serve` | The only code deciding drain versus rescue versus neither, and the `shutdown_state` it settles is what tells the next mount whether to trust its metadata. `start` undoes a mount that fails after the engine started: pumps, engine, pidfile, then the lock, so the engine's settle commits under the lock and no later mount can race it. |
+> | `fuse/mount.py` — `start`, `shutdown`, `_on_sigint`, `_on_sigterm`, `_serve_after_start`, `_daemonize_and_serve` | The only code deciding drain versus rescue versus neither, and the `shutdown_state` it settles is what tells the next mount whether to trust its metadata. `start` undoes its own failure after the engine started: pumps, engine, pidfile, then the lock, so the engine's settle commits under the lock and no later mount can race it. |
 
 The short list, by subsystem. The `engine/overlay.py` row's region gains `start`/`_settle`/`abandon`
 after `_stage_dir_owner`, and its reason ends "…, where every write over an archive source is refused,
 and where a start that did not become a mount puts the crash flag back. Failures here are silent, not
 loud." The `fuse/mount.py` row reads:
 
-> | `fuse/mount.py` — `start`, `shutdown`, the signal handlers, `_daemonize_and_serve` | The only code deciding drain vs rescue vs neither, and the undoing of a mount that failed after its engine started. The daemonized branch has **zero test coverage**. |
+> | `fuse/mount.py` — `start`, `shutdown`, the signal handlers, `_daemonize_and_serve` | The only code deciding drain vs rescue vs neither, and the undoing of a `start` that failed after its engine started. The daemonized branch has **zero test coverage**. |
 
 § 8, a new bullet after the dirty-bit bullet:
 
@@ -242,18 +243,18 @@ loud." The `fuse/mount.py` row reads:
 >   `begin_mount` before it attaches a tier; on any raise after that, `_settle` puts the flag back to
 >   the value `start` read (`clean` for an overlay it created) and the raise goes on. Set first, a
 >   process killed during `start`, after a marker write or a bundle pull has begun, still leaves
->   `mounted` and reads as a crash. Settled inside the engine, it commits under the state lock. A settle
->   the state store refuses leaves `mounted` and is noted on the original exception: the gate fails
->   closed. `TierRegistry._attach` removes a registration it inserted in the same call whose marker did
->   not attach `OK`, so a retry is a first registration again; a tier registered before the call is
->   never removed, and its missing marker still reads `MISSING`.
+>   `mounted` and reads as a crash. Settled inside the engine, it commits before `Mount.start` releases
+>   the state lock. A settle the state store refuses leaves `mounted` and is noted on the original
+>   exception: the gate fails closed. `TierRegistry._attach` removes a registration it inserted in the
+>   same call whose marker did not attach `OK`, so a retry is a first registration again; a tier
+>   registered before the call is never removed, and its missing marker still reads `MISSING`.
 
 § 8, the `shutdown()` bullet gains three sentences after "…pointing at a dead process.":
 
-> A failure after the engine started is undone in reverse: the pumps stopped, the engine
+> A failure in `start` after the engine started is undone in this order: the pumps stopped, the engine
 > stopped by `abandon` with the flag put back as `start` read it, the pidfile removed, and the lock
-> released last, so the settle commits under the lock. A step that raises is logged and noted on the
-> original exception, and the rest still run; when the transfers do not stop, the flag stays
+> released last, so the settle commits under the lock. A step that fails is logged and the rest still
+> run, and the original exception is the one raised; when the transfers do not stop, the flag stays
 > `mounted`.
 
 § *Known open violations*: the § 8 row "A **refused mount leaves `shutdown_state = mounted`**…" is

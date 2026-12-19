@@ -60,7 +60,7 @@ Document map:
 
 ```bash
 uv sync                                          # install (dev group included by default)
-uv run pytest -m unit                            # 1015 tests, ~85 s — must pass before every commit
+uv run pytest -m unit                            # 1036 tests, ~80 s — must pass before every commit
 uv run pytest -n auto -m unit                    # pytest-xdist; ~32 s, test_model alone takes ~27 s
 uv run pytest -m unit tests/engine               # scoped
 docker compose up -d --wait                      # MinIO for the S3 integration tests
@@ -121,7 +121,7 @@ that way proves nothing; assert a pass count.
 | `src/terrace/tier/` | `protocol.py` (the `Tier` contract), `posix.py`, `s3.py` (obstore), `archive.py` (zipfile/tarfile over an inner location), `spec.py` (overlay-spec parsing and stack validation). |
 | `src/terrace/engine/` | `overlay.py` (the VFS-ops API — the product), `writeback.py`, `evict.py`, `drain.py`, `rescue.py`, `transfer.py`, `locks.py`. Mount-free. |
 | `src/terrace/fuse/` | `adapter.py` (mfusepy `Operations`), `mount.py` (lock, pidfile, pumps, daemonization, signal lifecycle). Thin. |
-| `tests/` | 57 files, 1035 tests (1015 `unit`, 20 `integration`). `tests/` is a package; `tests/core`, `tests/state`, `tests/tier` are not. `tests/loop/` is the bundle loop: `stages.py` holds its nine ordered stages, each driving the engine over the spec `tools/bundle_loop.py` writes, with the seed that owns each (`STAGES`, `owned`) and the steps a stage may stop at, each pinned with its exact refusal (`blocked`; `SHARDED`, `READ_ONLY`, `PUSHED`): the loop's progress record (§ *Verification*); `test_scenario.py` only collects them under the `unit` marker, over the helper's own store, and `test_scenario_minio.py` collects the same nine under the `integration` marker against the endpoint the `TERRACE_TEST_MINIO_*` variables name, and has not run against MinIO on any machine; `conftest.py` builds each stage's scene and records what stopped it; `oracle.py` says what each bundle should hold with a directory tree and `tarfile` alone; `tap.py` counts the requests the source receives; `test_helper.py` tests the helper, `test_support.py` the oracle, the tap, `blocked` and the markers; `__init__.py` loads the helper by path. |
+| `tests/` | 58 files, 1056 tests (1036 `unit`, 20 `integration`). `tests/` is a package; `tests/core`, `tests/state`, `tests/tier` are not. `tests/loop/` is the bundle loop: `stages.py` holds its nine ordered stages, each driving the engine over the spec `tools/bundle_loop.py` writes, with the seed that owns each (`STAGES`, `owned`) and the steps a stage may stop at, each pinned with its exact refusal (`blocked`; `SHARDED`, `READ_ONLY`, `PUSHED`): the loop's progress record (§ *Verification*); `test_scenario.py` only collects them under the `unit` marker, over the helper's own store, and `test_scenario_minio.py` collects the same nine under the `integration` marker against the endpoint the `TERRACE_TEST_MINIO_*` variables name, and has not run against MinIO on any machine; `conftest.py` builds each stage's scene and records what stopped it; `oracle.py` says what each bundle should hold with a directory tree and `tarfile` alone; `tap.py` counts the requests the source receives; `test_helper.py` tests the helper, `test_support.py` the oracle, the tap, `blocked` and the markers; `__init__.py` loads the helper by path. |
 | `tools/` | `lint.sh` (the static gate), `temp_site.sh` (the throwaway environment, § *Factory*) and `bundle_loop.py` (the bundle loop on one machine: a moto store with no container, a bucket of generated `tar.gz` bundles, an archive-tier spec over it and POSIX stage tiers in one temporary directory, all removed on every exit path; `-n N` for N bundles, and a trailing command runs with `BUNDLE_LOOP_SPEC` set; every option and variable under § *Commands*). It imports nothing of the package. |
 | `spec/{slug}/` | Committed, dated per-cycle design records. Retained on merge. |
 | `issues/{slug}.md`, `ROADMAP.md` | Deferred code work and its ordered index. |
@@ -234,7 +234,7 @@ A CONFIRMED finding in any of these files needs a human decision before the cycl
 | `state/catalog.py` — `holder`, `held`, `advance_source_path`, `purge` | Who holds a physical place on the source, and the prefix rewrite a committed rename records. Replay's tombstone purge and every placement decision read them. `purge` returns the id the engine's purge watches record. |
 | `state/schema.sql` — the cascades, the `CHECK` vocabularies, `source_path` | A cascade eats unresolved intent rows; a `CHECK` is the only thing keeping `shutdown_state` a three-valued flag. |
 | `state/lifecycle.py` — `begin_mount`, `Marker.write` | The crash gate and the managed-location identity. |
-| `state/registry.py` — `_attach` | The only thing standing between an evaporated tier and silent re-adoption of its residency rows. |
+| `state/registry.py` — `_attach`, `_marker_status`, `_forget` | The only thing standing between an evaporated tier and silent re-adoption of its residency rows. `_attach` calls `_forget` only for a registration the same call inserted whose marker did not attach; keyed on anything wider, it unregisters a known tier, and the next start re-marks an evaporated one. |
 | `state/registry.py` — `enlist` | An archive source carries no marker, so the location's identity and signature it records in `tier.meta` are the only thing that notices an archive moved or rewritten between mounts. A weakened comparison serves a changed archive from the old one's cached index. |
 | `state/sql.py` — `IDENTIFIER`; `state/catalog.py` — `META_FIELDS` / `RESIDENCY_FIELDS` | The only barrier between a userspace-derived name and SQL text. |
 | `engine/overlay.py` — `_commit_hop`, `commit_upstream`, `commit_to_shared`, `evict_copy` | The sole clean-transition point and the only code that destroys bytes on purpose. A wrong edit is silent data loss, not a crash. |
@@ -242,6 +242,7 @@ A CONFIRMED finding in any of these files needs a human decision before the cycl
 | `engine/overlay.py` — `_execute_namespace`, `_execute_namespace_locked`, `_remove`, `_purge`, `_purge_source`, `_vacate`, `rename`, `_replay_through`, `_clear_inner_target`, `_place_parents`, `_target`, `_holder_rows`, `create`, `commit_row`, `_settle_moot`, `flush` | Deferred-op replay, where an entry's bytes are placed on the source, and which queued row a replay may settle; the confirm-before-purge ordering is not expressible in the type system. |
 | `engine/overlay.py` — `open`, `_serve`, `_lookup_again`, `_ensure`, `_named`, `_adopt`, `_watch`, `eligible_tier`, `getattr`, `_record`, `_stat_held`, `_held_path` | Placement policy, `source_path` resolution (opening, promoting off the source, stating the bytes a handle serves, and cutting them without a handle) and the lookup under the source lock that decides it, with the purge watch that tells the entry from a file that took its id, `bypass_size`, quota admission. |
 | `engine/overlay.py` — `_stage_bundle` | The pull of a `tar.gz` source's bundle into the durable tier at `start`: with `TransferPool.copy`, one of the two places an intent bracket wraps a real byte move and a tier counter is adjusted, and the settling of a pull whose count a crash lost. A wrong edit counts the bundle twice or never, and `usage()`'s rebuild then disagrees with the counter. |
+| `engine/overlay.py` — `start`, `_settle`, `abandon` | The span of the crash gate. `begin_mount` commits `mounted` before the first tier attaches, and only a start that raises, or a `Mount.start` that fails after the engine started, puts the flag back, to the value `start` read. Setting the flag after the tiers attach turns a kill during `start` into a clean mount over a half-attached stack; settling it on any other path hides a crash. |
 | `engine/overlay.py` — `read_only`, `_refuse`, and the `EROFS` guard at the head of `mkdir`, `create`, `unlink`, `rmdir`, `rename`, `write`, `truncate`, `_set_meta` and `open` | Every write over an archive source is refused here, and two § *Known open violations* rows rest on the refusal being complete. A guard dropped, or moved below a lock or an admission, lets a write reach an adapter that re-packs per call with no intent bracket and no lock. |
 | `engine/overlay.py` — `_stage_dir_owner` | The owner bits a promotion over an archive source adds to each stage directory it makes. With the archive's exact bits, every member below a directory stored `0o555` fails `EACCES` for a user who is not root. |
 | `engine/transfer.py` — `copy`, `materialize_dirs` | With `OverlayEngine._stage_bundle`, one of the two places an intent bracket wraps a real byte move and tier counters are adjusted; `copy` is the one for every catalog entry. `materialize_dirs` sets the mode of every ancestor directory a copy, a create or a rename makes on a tier. |
@@ -252,7 +253,7 @@ A CONFIRMED finding in any of these files needs a human decision before the cycl
 | `engine/drain.py` — `drain` | A replay route: namespace rows first, then data, from one snapshot of the queue. |
 | `engine/locks.py` — `LockRegistry` | Sixty-seven lines standing between the mount and a deadlock. |
 | `core/fsm.py` | Every long-running component inherits its shutdown latency, exception visibility and liveness from it. |
-| `fuse/mount.py` — `shutdown`, `_on_sigint`, `_on_sigterm`, `_serve_after_start`, `_daemonize_and_serve` | The only code deciding drain versus rescue versus neither, and the `shutdown_state` it settles is what tells the next mount whether to trust its metadata. |
+| `fuse/mount.py` — `start`, `shutdown`, `_on_sigint`, `_on_sigterm`, `_serve_after_start`, `_daemonize_and_serve` | The only code deciding drain versus rescue versus neither, and the `shutdown_state` it settles is what tells the next mount whether to trust its metadata. `start` undoes its own failure after the engine started: pumps, engine, pidfile, then the lock, so the engine's settle commits under the lock and no later mount can race it. |
 | `tier/posix.py` — `put`, `_apply_meta`, `usage` | The only crash-atomic write on a POSIX source; `usage` is the rebuild oracle for the quota counters. |
 | `tier/s3.py` — `put`, `rename`, `_rename_prefix` | The atomicity contract, and the deferred-rename replay target. |
 | `tier/archive.py` — `_repack`, `index`, `_build_maps`, `reindex`, `_populate`, `resync`, both `atomic_write`s | Whole-dataset blast radius: one bad re-pack loses every member, and a torn index publish fails a mount's first lookups. |
@@ -266,10 +267,10 @@ review; where its grain differs from the table above, the table governs.
 | Region | Why |
 |--------|-----|
 | `state/db.py`, `journal.py`, `schema.sql`, `lifecycle.py`, `registry.py` | The durability substrate. One keyword, four pragmas and forty lines of journal carry both sacred invariants; `SCHEMA_VERSION` has **no migration path**, so a bump makes every existing state database unopenable. |
-| `engine/overlay.py` — `_commit_hop`, `commit_*`, `evict_copy`, `write`/`_change`/`_meet`/`_mark_handle_dirty`/`truncate`, `_execute_namespace`/`_execute_namespace_locked`/`_remove`/`_purge`/`_purge_source`/`_vacate`/`rename`/`_replay_through`/`_clear_inner_target`/`_place_parents`/`_target`/`_holder_rows`/`create`/`_settle_moot`/`flush`, `open`/`_serve`/`_lookup_again`/`_ensure`/`_named`/`_adopt`/`_watch`/`getattr`/`_record`/`_stat_held`/`_held_path`, `_stage_bundle`, `read_only`/`_refuse` and the `EROFS` guards, `_stage_dir_owner` | Where a copy goes clean, where bytes are destroyed on purpose, where deferred ops resolve and settle, where the source places, serves and reports an entry's bytes, where a bundle is pulled and counted, and where every write over an archive source is refused. Failures here are silent, not loud. |
+| `engine/overlay.py` — `_commit_hop`, `commit_*`, `evict_copy`, `write`/`_change`/`_meet`/`_mark_handle_dirty`/`truncate`, `_execute_namespace`/`_execute_namespace_locked`/`_remove`/`_purge`/`_purge_source`/`_vacate`/`rename`/`_replay_through`/`_clear_inner_target`/`_place_parents`/`_target`/`_holder_rows`/`create`/`_settle_moot`/`flush`, `open`/`_serve`/`_lookup_again`/`_ensure`/`_named`/`_adopt`/`_watch`/`getattr`/`_record`/`_stat_held`/`_held_path`, `_stage_bundle`, `read_only`/`_refuse` and the `EROFS` guards, `_stage_dir_owner`, `start`/`_settle`/`abandon` | Where a copy goes clean, where bytes are destroyed on purpose, where deferred ops resolve and settle, where the source places, serves and reports an entry's bytes, where a bundle is pulled and counted, where every write over an archive source is refused, and where a start that did not become a mount puts the crash flag back. Failures here are silent, not loud. |
 | `state/journal.py` — `current`/`settle_current`/`settle`/`cancel`/`queued_marks`; `state/catalog.py` — `holder`/`held`/`advance_source_path`/`purge` | Queue-row identity (ids are reused) and the committed source path's bookkeeping. A replay that settles by id alone deletes a newer op. |
 | `engine/transfer.py`, `writeback.py`, `evict.py`, `drain.py`, `locks.py`, `core/fsm.py` | The intent bracket around a real byte move; the loss window at every boundary; the ordering every constrained time budget depends on; sixty-seven lines between the mount and a deadlock. |
-| `fuse/mount.py` — `shutdown`, the signal handlers, `_daemonize_and_serve` | The only code deciding drain vs rescue vs neither. The daemonized branch has **zero test coverage**. |
+| `fuse/mount.py` — `start`, `shutdown`, the signal handlers, `_daemonize_and_serve` | The only code deciding drain vs rescue vs neither, and the undoing of a `start` that failed after its engine started. The daemonized branch has **zero test coverage**. |
 | `tier/posix.py`, `s3.py`, `archive.py`, `spec.py` | Adapter atomicity, and the last gate before the engine instantiates tiers. |
 
 ### 1. Write ordering — the two sacred invariants
@@ -609,6 +610,15 @@ builds both. Until it lands, code is graded against this section as written.
   mount time is an unconditional stop. `begin_mount` bumps the generation and records the host in the
   same transaction so a crash report can name the node. A mount that proceeded instead would run
   against residency rows describing a tier state nobody verified.
+- **A start that raises leaves the flag as it found it.** `OverlayEngine.start` commits `mounted` in
+  `begin_mount` before it attaches a tier; on any raise after that, `_settle` puts the flag back to
+  the value `start` read (`clean` for an overlay it created) and the raise goes on. Set first, a
+  process killed during `start`, after a marker write or a bundle pull has begun, still leaves
+  `mounted` and reads as a crash. Settled inside the engine, it commits before `Mount.start` releases
+  the state lock. A settle the state store refuses leaves `mounted` and is noted on the original
+  exception: the gate fails closed. `TierRegistry._attach` removes a registration it inserted in the
+  same call whose marker did not attach `OK`, so a retry is a first registration again; a tier
+  registered before the call is never removed, and its missing marker still reads `MISSING`.
 - **A managed-location marker is written atomically and is never rewritten for an already-registered
   tier.** Relaxing that to "write the marker if missing" means a `/dev/shm` tier wiped by a reboot is
   silently re-adopted with all its residency rows intact: the catalog claims copies that do not
@@ -626,7 +636,11 @@ builds both. Until it lands, code is graded against this section as written.
   on the same rows and destroys the loss-risk ordering even though the double-settle is swallowed.
 - **`shutdown()` always releases the lock and drops the pidfile in a `finally`**, and `start()`
   orders lock → engine → pidfile → pumps so a failed mount never leaves a pidfile pointing at a dead
-  process.
+  process. A failure in `start` after the engine started is undone in this order: the pumps stopped,
+  the engine stopped by `abandon` with the flag put back as `start` read it, the pidfile removed, and
+  the lock released last, so the settle commits under the lock. A step that fails is logged and the
+  rest still run, and the original exception is the one raised; when the transfers do not stop, the
+  flag stays `mounted`.
 - **The signal mode is latched once and never overwritten**, and handlers stay installed across
   `shutdown()` — that is what makes the second-SIGINT downgrade reachable at all. Restoring handlers
   before the drain converts the second Ctrl-C into a `KeyboardInterrupt` inside a transfer.
@@ -826,7 +840,7 @@ Violations are HIGH, not auto-CRITICAL.
 - **Every test module declares `pytestmark`** with `unit` or `integration`. Markers are strict. A
   module without one is collected but deselected by `-m unit`, so it never runs in CI or in any gate —
   a test that is written, reviewed, merged, and permanently green because it never executes.
-- **An `-m integration` gate exits 0 when nothing ran** (20 skipped, 1015 deselected on a host with no
+- **An `-m integration` gate exits 0 when nothing ran** (20 skipped, 1036 deselected on a host with no
   `/dev/fuse` and no MinIO). Any integration gate must assert a pass count, not an exit code.
 - `tests/` is a package; `tests/core`, `tests/state`, `tests/tier` are not. A second `test_db.py`
   under a non-package directory collides at the top-level module name and aborts collection for the
@@ -843,7 +857,7 @@ Violations are HIGH, not auto-CRITICAL.
 ### Known open violations
 
 Defects the harness port's audit found and reproduced, two a review of the whole tree reproduced
-on 2026-11-11, one a design review reproduced on 2026-11-12, and seven rows an assessment of the
+on 2026-11-11, one a design review reproduced on 2026-11-12, and six rows an assessment of the
 whole tree added on 2026-12-16, each recorded so a reviewer neither re-files it nor mistakes it for
 an accepted standard. **These are violations, not exceptions.** Each
 names the seed that owns the repair; a cycle that touches the region should either fix it or say why
@@ -870,7 +884,6 @@ code and the section together.
 | 6, 7 | A **write through a handle on a stage is lost once a commit from a faster tier replaces that stage's file**. One entry can have handles open on two tiers; the faster tier's commit renames a new file over the slower tier's, a write through the older handle then returns success into a file no path reaches, and the next commit records the copy clean without it. No commit is in flight when the write is lost. Reproduced on a three-tier stack. | `issues/stage-handle-outlives-its-file.md` |
 | 5, 11 | A **cancelled rename leaks its old-path tombstone**. Rename a file, remove it before the move commits, and the masking row at the old path outlives every drain and remount; a later directory rename that brings the same name under that path raises `sqlite3.IntegrityError`, not an `OSError`. | `issues/namespace-sync-redesign.md` |
 | 8 | A **detach leaves an overlay the next node cannot mount**. After a complete rescue the database still records copies on the node-scope tiers, so a mount where those tiers are empty is refused with "audit required". | `issues/shutdown-rescue-gaps.md` |
-| 8 | A **refused mount leaves `shutdown_state = mounted`**. The engine sets the flag before it attaches a tier, so a marker refusal, a missing source root or a drifted spec leaves it set; the next attempt raises `CrashDetected` whatever refused the first. | `issues/refused-start-leaves-mounted.md` |
 | 8 | A **shutdown signal on a mount point in use reaches no drain and no rescue**. The loop-breaker's unmount is refused, `_serve_after_start` joins a FUSE loop nothing ends, and later signals do nothing. Reproduced with the injected breaker; not on a real mount. | `issues/busy-mount-point-shutdown.md` |
 | 8 | A **SIGTERM during a drain is ignored**; **one file that cannot commit aborts the drain or the rescue** and leaves the overlay `mounted` with the files behind it untried; and a **clean unmount strands the next node** as a detach does, since the node-scope tiers keep their clean copies' rows. | `issues/shutdown-rescue-gaps.md` |
 | 6 | **`delay` is not quiescence under a held handle.** A write through a marked handle runs no SQL, so `last_write` is the first write after the last mark and the file is copied whole every `delay` seconds while it is written. § 6's "defers the commit forever" holds only for a writer that reopens the file for each write. | `issues/quiescence-clock-first-write.md` |
@@ -891,7 +904,7 @@ inaccuracies that no seed's work touches were reconciled by `spec/plan-the-bundl
 
 ## Verification
 
-The suite is the gate, and it is fast enough to be one: **1015 unit tests in ~85 s serial, ~32 s under
+The suite is the gate, and it is fast enough to be one: **1036 unit tests in ~80 s serial, ~32 s under
 `-n auto`** (the stateful model alone takes ~27 s). Four layers; a `verify:` should use at least one and
 name the post-condition it asserts:
 
@@ -957,7 +970,7 @@ symbols, documented invariants, `PLAN.md` sections.
 
 Follows hypershell conventions (the author's house style):
 
-* `src/` layout; 120-character lines; SPDX headers on every module (all 91 `.py` files under `src/`,
+* `src/` layout; 120-character lines; SPDX headers on every module (all 92 `.py` files under `src/`,
   `tests/` and `tools/` carry them; `lint.sh` keeps it that way).
 * Module template:
 

@@ -5,24 +5,28 @@
 
 # Type annotations
 from __future__ import annotations
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 # Standard libs
 import os
 import json
+import errno
 import signal
 import socket
 import threading
 from pathlib import Path
 
 # External libs
-from pytest import mark, raises, fixture
+from pytest import MonkeyPatch, mark, raises, fixture
 
 # Internal libs
-from terrace.state.db import Database, DatabaseLocked
-from terrace.state.lifecycle import Lifecycle
+from terrace.state.db import Database, DatabaseLocked, ExclusiveLock
+from terrace.state.lifecycle import Lifecycle, CrashDetected
 from terrace.tier.spec import WritebackSpec
-from terrace.engine.overlay import DB_NAME
+from terrace.engine.overlay import OverlayEngine, DB_NAME
+from terrace.engine.transfer import TransferPool
+from terrace.engine.writeback import WritebackScheduler
+from terrace.engine.evict import EvictionManager
 from terrace.fuse.mount import Mount, Shutdown, MountError, read_pidfile, request_shutdown, PIDFILE_NAME
 from tests.engine.conftest import Clock, build_spec, seed
 from tests.engine.test_drain import dirty_new
@@ -216,6 +220,131 @@ def test_serve_surfaces_a_loop_failure(tmp_path: Path, mountpoint: Path, clock: 
     assert not mount.pidfile.exists() and not mount.lock.held
     assert settled_state(mount.spec.state) == 'detached'
 
+
+
+# -- a mount that fails after its engine started ------------------------------------------------------------------
+
+
+def no_space(*args, **kwargs) -> None:
+    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+
+def no_thread(*args, **kwargs) -> None:
+    raise RuntimeError("can't start new thread")
+
+
+# cause: (where the raise is injected, the raise, its class and message)
+AFTER_ENGINE = {
+    'pidfile': ((Mount, '_write_pidfile'), no_space, ('OSError', os.strerror(errno.ENOSPC))),
+    'pump': ((EvictionManager, 'start'), no_thread, ('RuntimeError', "can't start new thread")),
+}
+
+
+def record_pumps(monkeypatch: MonkeyPatch) -> List:
+    """Every pump `Mount.start` builds, in order, so a test can see one that outlived a failed start."""
+    pumps: List = []
+    for kind in (WritebackScheduler, EvictionManager):
+        def build(*args, kind=kind, **kwargs):
+            pumps.append(kind(*args, **kwargs))
+            return pumps[-1]
+        monkeypatch.setattr(f'terrace.fuse.mount.{kind.__name__}', build)
+    return pumps
+
+
+def raised(mount: Mount) -> Tuple[str, str]:
+    """The class and message `mount.start()` raises."""
+    try:
+        mount.start()
+    except Exception as error:
+        return type(error).__name__, error.strerror if isinstance(error, OSError) else str(error)
+    return 'started', ''
+
+
+@mark.parametrize('cause', list(AFTER_ENGINE))
+def test_failure_after_engine_start_is_undone(tmp_path: Path, mountpoint: Path, clock: Clock,
+                                              monkeypatch: MonkeyPatch, cause: str) -> None:
+    """
+    A start that fails after the engine started stops its pumps and the engine, puts the flag back, drops the
+    pidfile and frees the lock. A second mount with the cause kept fails the same way, and one without it starts.
+    """
+    (owner, attribute), failure, expected = AFTER_ENGINE[cause]
+    monkeypatch.setattr(owner, attribute, failure)
+    pumps = record_pumps(monkeypatch)
+    mount, _ = make_mount(tmp_path, mountpoint, clock)
+    try:
+        first = raised(mount)
+        left = {'flag': settled_state(mount.spec.state), 'engine started': mount.engine.started,
+                'pump alive': any(pump.is_alive() for pump in pumps), 'pidfile': mount.pidfile.exists(),
+                'lock held': mount.lock.held}
+        second, _ = make_mount(tmp_path, mountpoint, Clock())
+        again = raised(second)
+    finally:
+        mount.shutdown(Shutdown.FORCE)                    # a no-op once the failed start undid itself
+    assert (first, left, again) == (expected, {'flag': 'clean', 'engine started': False, 'pump alive': False,
+                                               'pidfile': False, 'lock held': False}, expected)
+    assert len(pumps) == {'pidfile': 0, 'pump': 4}[cause]
+    assert not any(pump.is_alive() for pump in pumps)
+    monkeypatch.undo()
+    third, _ = make_mount(tmp_path, mountpoint, Clock())
+    third.start()
+    assert settled_state(third.spec.state) == 'mounted'
+    third.shutdown(Shutdown.DRAIN)
+    assert settled_state(third.spec.state) == 'clean'
+
+
+def test_failure_after_engine_start_fails_closed(tmp_path: Path, mountpoint: Path, clock: Clock,
+                                                 monkeypatch: MonkeyPatch) -> None:
+    """
+    When the engine's transfers do not stop, the undo leaves the flag `mounted` and says so on the original raise;
+    the pidfile and the lock are still let go, and the next start reads a crash.
+    """
+    def stuck(self: TransferPool, wait: bool = True) -> None:
+        raise RuntimeError('pool stuck')
+
+    monkeypatch.setattr(Mount, '_write_pidfile', no_space)
+    monkeypatch.setattr(TransferPool, 'stop', stuck)
+    mount, _ = make_mount(tmp_path, mountpoint, clock)
+    try:
+        with raises(OSError) as caught:
+            mount.start()
+    finally:
+        monkeypatch.undo()
+        mount.shutdown(Shutdown.FORCE)                    # a no-op once the failed start undid itself
+    assert caught.value.errno == errno.ENOSPC
+    assert getattr(caught.value, '__notes__', []) == ['shutdown_state left mounted: transfers did not stop: pool stuck']
+    assert settled_state(mount.spec.state) == 'mounted'
+    assert not mount.pidfile.exists() and not mount.lock.held and not mount.engine.started
+    engine = OverlayEngine(mount.spec, clock=Clock())
+    with raises(CrashDetected):
+        engine.start()
+    engine.transfers.stop()
+    engine.db.close()
+
+
+def test_interrupt_during_engine_start_releases_the_lock(tmp_path: Path, mountpoint: Path, clock: Clock,
+                                                         monkeypatch: MonkeyPatch) -> None:
+    """
+    An interrupt while the engine starts leaves `Mount.start` as the interrupt, with the flag put back, no pidfile
+    and the lock released, so a following acquire succeeds.
+    """
+    def interrupted(self: OverlayEngine, now: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(OverlayEngine, '_attach_stack', interrupted)
+    mount, _ = make_mount(tmp_path, mountpoint, clock)
+    try:
+        with raises(KeyboardInterrupt):
+            mount.start()
+        held = mount.lock.held
+    finally:
+        if mount.lock.held:
+            mount.lock.release()
+        mount.engine.transfers.stop()
+        mount.engine.db.close()
+    assert (held, mount.pidfile.exists(), settled_state(mount.spec.state)) == (False, False, 'clean')
+    following = ExclusiveLock(mount.lock.path)
+    following.acquire()
+    following.release()
 
 # -- umount command (request_shutdown) ------------------------------------------------------------------------
 

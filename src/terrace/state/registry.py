@@ -125,19 +125,44 @@ class TierRegistry:
         the location). Every other combination verifies and reports: any status
         but OK is the audit's business, not grounds to proceed with a mount.
         Marker I/O is supplied by the caller so POSIX (filesystem) and object-store
-        tiers share the identity/generation logic.
+        tiers share the identity/generation logic. A registration this call inserted
+        is removed again when its marker did not attach OK, by status or by a raise,
+        so the next attach is a first registration; a tier registered before the
+        call is never removed, so an evaporated one still reads MISSING.
         """
         record, new = self.register(name, position=position, type=type, role=role, scope=scope)
+        status = None
+        try:
+            status = self._marker_status(record, new, uuid=uuid, now=now, read=read, write=write)
+            return record, status
+        finally:
+            if new and status is not MarkerStatus.OK:
+                self._forget(name)
+
+    @staticmethod
+    def _marker_status(record: TierRecord, new: bool, *, uuid: str, now: float, read, write) -> MarkerStatus:
+        """Write a new registration's absent marker, or verify the marker found."""
         try:
             marker = read()
         except MarkerError:
-            return record, MarkerStatus.CORRUPT
+            return MarkerStatus.CORRUPT
         if marker is None:
             if not new:
-                return record, MarkerStatus.MISSING
-            write(Marker(uuid=uuid, tier=name, generation=record.generation, written=now))
-            return record, MarkerStatus.OK
-        return record, marker.status(uuid=uuid, tier=name, generation=record.generation)
+                return MarkerStatus.MISSING
+            write(Marker(uuid=uuid, tier=record.name, generation=record.generation, written=now))
+            return MarkerStatus.OK
+        return marker.status(uuid=uuid, tier=record.name, generation=record.generation)
+
+    def _forget(self, name: str) -> None:
+        """Remove a registration that did not attach; a failure is logged and leaves it, never raised over a refusal."""
+        try:
+            with self._atomic():
+                self.db.execute(t'DELETE FROM tier_usage WHERE tier = {name}')
+                self.db.execute(t'DELETE FROM tier WHERE name = {name}')
+        except Exception as error:
+            log.error(f'Could not remove the refused registration of tier {name!r}: {error}')
+            return
+        log.debug(f'Tier registration removed (name={name})')
 
     def enlist(self, name: str, *, position: int, type: str, role: str, scope: str,
                meta: dict) -> Tuple[TierRecord, MarkerStatus]:

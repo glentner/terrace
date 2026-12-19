@@ -139,9 +139,9 @@ THROUGH_HANDLE = {'write-rdonly-handle', 'truncate-handle'}       # these open r
 # mutating set act only on admitted writes (commit, flush, eviction), or close and record a handle; with every write
 # refused they have nothing to act on, and the drain test below runs them.
 MUTATING = {'mkdir', 'create', 'unlink', 'rmdir', 'rename', 'chmod', 'chown', 'utimens', 'open', 'write', 'truncate'}
-NON_MUTATING = {'start', 'stop', 'source', 'upstream_of', 'eligible_tier', 'getattr', 'residencies', 'readdir',
-                'readlink', 'read', 'fsync', 'release', 'commit_row', 'commit_upstream', 'commit_to_shared', 'flush',
-                'evict_copy'}
+NON_MUTATING = {'start', 'stop', 'abandon', 'source', 'upstream_of', 'eligible_tier', 'getattr', 'residencies',
+                'readdir', 'readlink', 'read', 'fsync', 'release', 'commit_row', 'commit_upstream', 'commit_to_shared',
+                'flush', 'evict_copy'}
 
 
 @fixture

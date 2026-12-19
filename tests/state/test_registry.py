@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 # Standard libs
+import sqlite3
+from string.templatelib import Template
 from pathlib import Path
 
 # External libs
-from pytest import fixture, mark, raises
+from pytest import MonkeyPatch, fixture, mark, raises
 
 # Internal libs
 from terrace.state.db import Database
@@ -190,3 +192,101 @@ def test_enlist_refuses_changed_meta(registry: TierRegistry) -> None:
         assert "'archive'" in message and changed['location'] in message
         assert 'changed since this state directory recorded it' in message
     assert registry.get('archive').meta == ARCHIVE                # the refusal recorded nothing
+
+
+def unregistered(registry: TierRegistry, name: str) -> bool:
+    """Neither a `tier` row nor a `tier_usage` row names `name`."""
+    usage = registry.db.execute(t'SELECT COUNT(*) FROM tier_usage WHERE tier = {name}').fetchone()[0]
+    return registry.get(name) is None and usage == 0
+
+
+def test_first_attach_refused_by_status_leaves_no_registration(registry: TierRegistry, tmp_path: Path) -> None:
+    """
+    A first attach that finds a foreign or corrupt marker reports it and leaves the tier unregistered, so the attach
+    after the marker is gone is a first registration and writes its own.
+    """
+    root = tmp_path / 'scratch'
+    root.mkdir()
+    Marker(uuid=OTHER, tier='scratch', generation=0, written=50.0).write(root)
+    record, status = registry.attach('scratch', position=1, type='posix', role='stage', scope='shared',
+                                     root=root, uuid=UUID, now=100.0)
+    assert status is MarkerStatus.FOREIGN and unregistered(registry, 'scratch')
+    (root / '.terrace' / 'marker').write_text('not = [valid')
+    record, status = registry.attach('scratch', position=1, type='posix', role='stage', scope='shared',
+                                     root=root, uuid=UUID, now=200.0)
+    assert status is MarkerStatus.CORRUPT and unregistered(registry, 'scratch')
+    (root / '.terrace' / 'marker').unlink()
+    record, status = registry.attach('scratch', position=1, type='posix', role='stage', scope='shared',
+                                     root=root, uuid=UUID, now=300.0)
+    assert status is MarkerStatus.OK and registry.get('scratch') == record
+    assert Marker.read(root).uuid == UUID
+
+
+class StoreTier:
+    """A tier that owns its marker I/O, as an object store does, raising where `failing` says."""
+
+    def __init__(self, name: str, failing: str | None) -> None:
+        self.name = name
+        self.failing = failing
+        self.marker: Marker | None = None
+
+    def read_marker(self) -> Marker | None:
+        if self.failing == 'read':
+            raise OSError('store unreachable')
+        return self.marker
+
+    def write_marker(self, marker: Marker) -> None:
+        if self.failing == 'write':
+            raise OSError('store unreachable')
+        self.marker = marker
+
+
+@mark.parametrize('failing', ['read', 'write'])
+def test_first_attach_whose_marker_io_raises_leaves_no_registration(registry: TierRegistry, failing: str) -> None:
+    """A first attach whose marker read or write raises re-raises that error and leaves the tier unregistered."""
+    tier = StoreTier('bucket', failing)
+    with raises(OSError, match='store unreachable'):
+        registry.attach_tier(tier, position=1, type='s3', role='stage', scope='shared', uuid=UUID, now=100.0)
+    assert unregistered(registry, 'bucket') and tier.marker is None
+    tier.failing = None
+    record, status = registry.attach_tier(tier, position=1, type='s3', role='stage', scope='shared',
+                                          uuid=UUID, now=200.0)
+    assert status is MarkerStatus.OK and registry.get('bucket') == record
+    assert (tier.marker.uuid, tier.marker.tier) == (UUID, 'bucket')
+
+
+def test_known_tier_refused_by_status_stays_registered(registry: TierRegistry, tmp_path: Path) -> None:
+    """A tier registered before the attach keeps its registration whatever its marker says."""
+    root = tmp_path / 'scratch'
+    root.mkdir()
+    registry.attach('scratch', position=1, type='posix', role='stage', scope='shared',
+                    root=root, uuid=UUID, now=100.0)
+    registry.adjust_usage('scratch', bytes=8, files=1)
+    Marker(uuid=OTHER, tier='scratch', generation=0, written=150.0).write(root)
+    record, status = registry.attach('scratch', position=1, type='posix', role='stage', scope='shared',
+                                     root=root, uuid=UUID, now=200.0)
+    assert status is MarkerStatus.FOREIGN
+    assert registry.get('scratch') == record and registry.usage('scratch') == TierUsage(bytes=8, files=1)
+
+
+def test_failed_removal_is_logged_and_the_refusal_stands(registry: TierRegistry, tmp_path: Path,
+                                                        monkeypatch: MonkeyPatch) -> None:
+    """When removing a refused first registration raises, the error is logged and the status is still reported."""
+    errors: list = []
+    monkeypatch.setattr('terrace.state.registry.log.error', errors.append)
+    execute = registry.db.execute
+
+    def refuse_delete(template: Template):
+        if template.strings[0].startswith('DELETE'):
+            raise sqlite3.OperationalError('database is locked')
+        return execute(template)
+
+    monkeypatch.setattr(registry.db, 'execute', refuse_delete)
+    root = tmp_path / 'scratch'
+    root.mkdir()
+    Marker(uuid=OTHER, tier='scratch', generation=0, written=50.0).write(root)
+    record, status = registry.attach('scratch', position=1, type='posix', role='stage', scope='shared',
+                                     root=root, uuid=UUID, now=100.0)
+    assert status is MarkerStatus.FOREIGN
+    assert registry.get('scratch') == record
+    assert len(errors) == 1 and "'scratch'" in errors[0] and 'database is locked' in errors[0]

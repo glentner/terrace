@@ -227,6 +227,7 @@ def test_missing_archive_is_refused_at_start(tmp_path: Path, stopped: list) -> N
         started(archive_spec(tmp_path, archive, 'zip'), stopped)
     assert str(archive) in str(caught.value)
     assert not archive.parent.exists()
+    assert stopped[0].lifecycle.load().shutdown_state == 'clean'
 
 
 def test_moved_location_is_refused_at_restart(tmp_path: Path, stopped: list) -> None:
@@ -241,6 +242,7 @@ def test_moved_location_is_refused_at_restart(tmp_path: Path, stopped: list) -> 
     message = str(caught.value)
     assert "'archive'" in message and str(moved) in message
     assert 'changed since this state directory recorded it' in message
+    assert stopped[-1].lifecycle.load().shutdown_state == 'clean'
 
 
 def test_rewritten_archive_is_refused_at_restart(tmp_path: Path, stopped: list) -> None:
@@ -255,6 +257,7 @@ def test_rewritten_archive_is_refused_at_restart(tmp_path: Path, stopped: list) 
     message = str(caught.value)
     assert "'archive'" in message and str(archive) in message
     assert 'changed since this state directory recorded it' in message
+    assert stopped[-1].lifecycle.load().shutdown_state == 'clean'
 
 
 def bundle_of(tmp_path: Path) -> Path:
@@ -362,9 +365,7 @@ def test_interrupted_bundle_count_is_recovered_at_restart(tmp_path: Path, stoppe
     inode = bundle.stat().st_ino
     assert [intent.id for intent in first.journal.pending('scratch')] == [failed[0].id]
     assert first.registry.usage('scratch') == TierUsage(bytes=0, files=0)
-    # The crash gate belongs to the audit, which this test does not drive: settle the flag as a recovering mount
-    # would, so the restart reaches the pull.
-    first.lifecycle.end_mount('clean')
+    assert first.lifecycle.load().shutdown_state == 'clean'
     first.transfers.stop()
     first.db.close()
     second = started(spec, stopped)

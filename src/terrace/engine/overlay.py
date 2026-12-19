@@ -135,7 +135,10 @@ class OverlayEngine:
     # -- lifecycle ----------------------------------------------------------------------------------------------
 
     def start(self) -> None:
-        """Initialize state, attach the stack (markers verified), and populate the root entry."""
+        """
+        Initialize state, attach the stack (markers verified), and populate the root entry. A raise after
+        `begin_mount` puts `shutdown_state` back to the value read before it, then goes on.
+        """
         self.spec.state.mkdir(parents=True, exist_ok=True)
         self.db.initialize()
         self.catalog = Catalog(self.db)
@@ -144,9 +147,21 @@ class OverlayEngine:
         self.lifecycle = Lifecycle(self.db)
         self.transfers = TransferPool(self.db, workers=self.workers)
         now = self.clock()
-        if self.lifecycle.load() is None:
-            self.lifecycle.create(self.spec.name, uuid=str(uuid4()), now=now)
+        before = self.lifecycle.load() or self.lifecycle.create(self.spec.name, uuid=str(uuid4()), now=now)
+        self._prior = before.shutdown_state
+        # The flag is set before the first tier attaches, so a process killed during the attach, after a marker
+        # write or a bundle pull began, leaves `mounted` and the next start reads a crash.
         self.overlay = self.lifecycle.begin_mount(socket.gethostname(), now=now)
+        try:
+            self._attach_stack(now)
+        except BaseException as refusal:
+            self._settle(refusal)
+            raise
+        self.started = True
+        log.info(f'Engine started (overlay={self.spec.name}, tiers={len(self.tiers)})')
+
+    def _attach_stack(self, now: float) -> None:
+        """Attach every tier (markers verified), pull a tar.gz source's bundle, and populate the root entry."""
         for position, tier_spec in enumerate(self.spec.tiers):
             if tier_spec.type == 's3':
                 from terrace.tier.s3 import S3Tier               # lazy: keeps the engine importable without obstore
@@ -189,8 +204,37 @@ class OverlayEngine:
             self.catalog.add('/', 'dir', mode=stat.mode if stat.mode is not None else 0o755,
                              uid=stat.uid or 0, gid=stat.gid or 0, mtime=stat.mtime,
                              ctime=stat.ctime or stat.mtime, atime=stat.atime or stat.mtime, source_path='/')
-        self.started = True
-        log.info(f'Engine started (overlay={self.spec.name}, tiers={len(self.tiers)})')
+
+    def _settle(self, refusal: BaseException) -> None:
+        """
+        Put the flag back to the value `start` read, for a start that did not become a mount. It commits before the
+        caller lets go of the state lock, so no later mount can race it. A write the store refuses leaves `mounted`,
+        so the next start reads a crash, and is noted on `refusal`, never raised over it.
+        """
+        try:
+            self.lifecycle.end_mount(self._prior)
+        except Exception as error:
+            log.error(f'Could not put shutdown_state back to {self._prior!r} after a failed start: {error}')
+            refusal.add_note(f'shutdown_state left mounted: {error}')
+
+    def abandon(self, refusal: BaseException) -> None:
+        """
+        Stop a started engine whose `Mount.start` failed after the engine started: the transfers, then the flag back
+        to the value `start` read, then the database. Transfers that do not stop leave `mounted`, since the engine
+        may not be quiescent; every failure is noted on `refusal`, never raised over it.
+        """
+        if not self.started:
+            return
+        try:
+            self.transfers.stop()
+        except Exception as error:
+            log.error(f'Transfers did not stop after a failed mount; shutdown_state left mounted: {error}')
+            refusal.add_note(f'shutdown_state left mounted: transfers did not stop: {error}')
+        else:
+            self._settle(refusal)
+        finally:
+            self.db.close()
+            self.started = False
 
     def _stage_bundle(self) -> None:
         """
