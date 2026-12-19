@@ -3,10 +3,10 @@ slug: refused-start-leaves-mounted
 title: A refused mount leaves the overlay as it found it
 kind: fix
 appetite: small
-status: in_progress
+status: in_review
 branch: fix/refused-start-leaves-mounted
 base: main
-current_phase: P2
+current_phase: done
 last_updated: '2026-12-18'
 phases:
 - id: P1
@@ -27,7 +27,7 @@ phases:
   verify: tools/lint.sh && uv run pytest -n auto -m unit && uv run pytest -m unit -q tests/engine/test_refused_start.py && uv run pytest -m unit -q tests/fuse/test_mount.py -k after_engine && git diff --quiet HEAD -- tests/state/test_lifecycle.py tests/state/test_survival.py tests/engine/test_namespace.py && git diff --quiet origin/main...HEAD -- tests/state/test_lifecycle.py tests/state/test_survival.py tests/engine/test_namespace.py
 - id: P2
   name: The foreground mount prints the refusal on every attempt
-  status: pending
+  status: done
   satisfies:
   - R7
   depends_on:
@@ -226,22 +226,22 @@ stated; then make the source change (PLAN § 2; `research/prototype.patch` is th
 **Goal:** `terrace mount -f` refused at start exits non-zero with the engine's message, leaves no
 pidfile and no lock, and says the same thing when run again with the cause present.
 
-- [ ] **Lead test, `tests/test_cli.py::test_refused_mount_reports_its_cause_each_time`**, with the
+- [x] **Lead test, `tests/test_cli.py::test_refused_mount_reports_its_cause_each_time`**, with the
   `temp_site` fixture: write a two-tier spec file (POSIX source and stage, `state` under `tmp_path`;
   the TOML shape of `tests/fuse/conftest.py`) whose source root does not exist, make the mount point,
   and run `main(['mount', '-f', spec, mountpoint])` twice. Assert each time: a non-zero return code,
   `Source root does not exist` on stderr, no `CrashDetected` and no `Unclean shutdown`, no lock
   refusal (`DatabaseLocked`, `Lock already held`), and no `mount.pid` in the state directory. Run it on
   the base first: its second run prints `CrashDetected` and the test fails.
-- [ ] No source change is expected. If the test needs one, stop: R7 was to follow from P1. P2 makes
+- [x] No source change is expected. If the test needs one, stop: R7 was to follow from P1. P2 makes
   no `AGENTS.md` text change beyond the figures, so its commit does not wait for an approval.
-- [ ] Drive the GOAL's CLI sequence once by hand through `tools/temp_site.sh` (a two-tier spec whose
+- [x] Drive the GOAL's CLI sequence once by hand through `tools/temp_site.sh` (a two-tier spec whose
   source root does not exist, run twice in the foreground) and quote the two output lines in the
   build report. No gate sees the terminal.
-- [ ] `AGENTS.md`: the same figures P1 updated (§ *Commands*, § *Repository map*'s `tests/` row,
+- [x] `AGENTS.md`: the same figures P1 updated (§ *Commands*, § *Repository map*'s `tests/` row,
   § *Conventions*' integration-gate line, § *Verification*), from this phase's run. No file is added,
   so the SPDX count holds.
-- [ ] **Deferral ledger.** Walk P1's and P2's bodies, the build commits after the plan's last commit
+- [x] **Deferral ledger.** Walk P1's and P2's bodies, the build commits after the plan's last commit
   and any `REVIEW.md` prose for "do not fix here", "known limitation", "follow-up" and the like; each
   needs an `issues/{slug}.md` and a `ROADMAP.md` entry (`AGENTS.md` § *Where deferred work goes*). Read
   entries, not headings, and skip the factory's own dated amendment lines. The GOAL's non-goal for a

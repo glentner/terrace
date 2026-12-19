@@ -68,3 +68,34 @@ def test_temp_site_isolation(temp_site) -> None:
     assert not [name for name in os.environ if name.startswith('TERRACE_')]
     assert os.environ['XDG_CONFIG_HOME'].startswith(str(temp_site))
     assert os.environ['XDG_STATE_HOME'].startswith(str(temp_site))
+
+
+def test_refused_mount_reports_its_cause_each_time(temp_site) -> None:
+    """A foreground mount refused at start prints the engine's message on every attempt and leaves nothing held."""
+    state = temp_site / 'state-overlay'
+    spec = temp_site / 'spec.toml'
+    spec.write_text(f'''
+[overlay]
+name = "refused"
+state = "{state}"
+
+[[tier]]
+name = "project"
+type = "posix"
+role = "source"
+path = "{temp_site / 'project'}"
+
+[[tier]]
+name = "scratch"
+type = "posix"
+path = "{temp_site / 'scratch'}"
+''')
+    mountpoint = temp_site / 'mnt'
+    mountpoint.mkdir()
+    for _ in range(2):
+        returncode, _, stderr = main(['mount', '-f', str(spec), str(mountpoint)])
+        assert returncode != exit_status.success
+        assert_output(r'Source root does not exist', stderr)
+        for refusal in ('CrashDetected', 'Unclean shutdown', 'DatabaseLocked', 'Lock already held', 'State locked'):
+            assert refusal not in stderr
+        assert not (state / 'mount.pid').exists()
