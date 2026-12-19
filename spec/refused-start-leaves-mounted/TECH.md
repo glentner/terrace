@@ -3,7 +3,7 @@ slug: refused-start-leaves-mounted
 title: A refused mount leaves the overlay as it found it
 kind: fix
 appetite: small
-status: in_review
+status: blocked
 branch: fix/refused-start-leaves-mounted
 base: main
 current_phase: done
@@ -37,10 +37,10 @@ phases:
   hill: uphill
   verify: tools/lint.sh && uv run pytest -n auto -m unit && uv run pytest -m unit -q tests/test_cli.py -k refused_mount
 review:
-  last_reviewed_commit: ''
-  verdict: none
-  blocked_reason: ''
-  cycle: 0
+  last_reviewed_commit: a0b97e6b22004eb16b78bdadb9a0aaeef1fc2db4
+  verdict: changes-requested
+  blocked_reason: 'Review 1: R8 undo pins short (prior, order, interrupt; G1-G3) and section 8 over-claims the undo (G4)'
+  cycle: 1
 ---
 
 # TECH.md — A refused mount leaves the overlay as it found it
